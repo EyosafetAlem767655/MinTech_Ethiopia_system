@@ -162,6 +162,9 @@ import {
 import { insertClaimPhotos, processClaimPhoto } from "@/lib/claims";
 import { ingestOpsReport, isOpsReportText } from "@/lib/ops-report";
 import { spreadsheetToText, isSpreadsheetMime } from "@/lib/spreadsheet";
+import { ASSET_FLOW_BY_CAP, seedFlowDraft } from "@/lib/flow-start";
+import { saveExtractedRecord } from "@/lib/ingest-save";
+import { parseFlowPaste } from "@/lib/flow-paste";
 
 export const dynamic = "force-dynamic";
 // The sales read now finishes inside this invocation, after the response has
@@ -649,202 +652,6 @@ async function getPhotoBase64(fileId: string): Promise<{ base64: string; content
 }
 
 
-/** Parse a report date string; falls back to now on anything unparseable. */
-function parseReportDate(v: unknown): Date {
-  const d = new Date(String(v ?? ""));
-  return isNaN(d.getTime()) ? new Date() : d;
-}
-
-/** Fold an LLM `items` array (e.g. [{product,tons}]) into a { key: number } jsonb map. */
-function itemsToMap(items: unknown, keyField: string, valField: string): Record<string, number> {
-  const map: Record<string, number> = {};
-  if (Array.isArray(items)) {
-    for (const it of items) {
-      const rec = it as Record<string, unknown>;
-      const k = String(rec?.[keyField] ?? "").trim();
-      const v = Number(rec?.[valField]);
-      if (k && !isNaN(v)) map[k] = v;
-    }
-  }
-  return map;
-}
-
-async function saveExtractedRecord(
-  extraction: IngestionExtraction,
-  opts: { fileId?: string; userName: string; meta?: Record<string, unknown> }
-): Promise<{ reply: string; ref?: SubmissionRef }> {
-  const f = extraction.fields as Record<string, any>;
-
-  switch (extraction.docType) {
-    case "receipt": {
-      if (!opts.fileId) {
-        return { reply: "📷 ደረሰኝ ፎቶ ያስፈልጋል። QR ኮድ ያለው ኦፊሴላዊ ደረሰኝ ፎቶ ይላኩ።" };
-      }
-
-      const photo = await getPhotoBase64(opts.fileId);
-      if (!photo) {
-        return { reply: "📷 ፎቶ አልተገኘም። እባክዎ ድጋሚ ይሞክሩ።" };
-      }
-
-      const [qrCheck, legitimacy] = await Promise.all([
-        checkReceiptQRCode(photo.base64, photo.contentType).catch(() => ({
-          hasQRCode: true,
-          confidence: 0,
-          notes: "check_failed",
-        })),
-        verifyRequestLegitimacy(
-          photo.base64,
-          photo.contentType,
-          "receipt",
-          f.vendor ? `vendor: ${f.vendor}, amount: ${f.amount}` : undefined
-        ).catch(() => undefined),
-      ]);
-
-      if (!qrCheck.hasQRCode) {
-        return { reply: "❌ ፎቶው ላይ QR ኮድ አልተገኘም። እባክዎ QR ኮድ ያለው ኦፊሴላዊ ደረሰኝ ፎቶ ይላኩ።" };
-      }
-
-      const vendor = String(f.vendor || "Unknown vendor");
-      const amount = Number(f.amount) || 0;
-      const row = await insertRow(
-        "receipts",
-        {
-          vendor,
-          client: f.client ? String(f.client) : null,
-          amount,
-          category: f.category ? String(f.category) : null,
-          receipt_date: f.receiptDate ? new Date(String(f.receiptDate)) : new Date(),
-          tax_invoice_number: f.taxInvoiceNumber ? String(f.taxInvoiceNumber) : null,
-          tg_file_id: opts.fileId || null,
-          submitted_by: opts.userName,
-          source: "telegram",
-          legitimacy: legitimacy ? sql.json(legitimacy as any) : null,
-          meta: sql.json({ ...f, ...(opts.meta || {}) }),
-        },
-        { optional: ["tg_file_id"], source: "telegram-webhook" }
-      );
-      const legitimacyNote = legitimacy ? ` · ተዓማኒነት፦ ${legitimacy.score}%` : "";
-      return {
-        reply: `🧾 ደረሰኝ ተቀምጧል፦ <b>${vendor}</b> — ${amount.toLocaleString()} ETB${legitimacyNote}`,
-        ref: { table: "receipts", id: row.id },
-      };
-    }
-
-    case "purchase_request": {
-      let legitimacy;
-      if (opts.fileId) {
-        const photo = await getPhotoBase64(opts.fileId);
-        if (photo) {
-          legitimacy = await verifyRequestLegitimacy(
-            photo.base64,
-            photo.contentType,
-            "purchase_request",
-            f.title ? `item: ${f.title}, amount: ${f.amount}` : undefined
-          ).catch(() => undefined);
-        }
-      }
-      const prTitle = String(f.title || "Purchase request");
-      const prAmount = Number(f.amount) || 0;
-      const prJustification = f.justification ? String(f.justification) : null;
-      const pr = await insertRow(
-        "purchase_requests",
-        {
-          title: prTitle,
-          amount: prAmount,
-          requested_by: opts.userName,
-          justification: prJustification,
-          tg_file_id: opts.fileId || null,
-          source: "telegram",
-          status: "pending",
-          legitimacy: legitimacy ? sql.json(legitimacy as any) : null,
-        },
-        { optional: ["tg_file_id"], source: "telegram-webhook" }
-      );
-      if (process.env.TELEGRAM_CEO_CHAT_ID) {
-        await sendPurchaseDecisionRequest(process.env.TELEGRAM_CEO_CHAT_ID, {
-          id: pr.id,
-          title: prTitle,
-          amount: prAmount,
-          requestedBy: opts.userName,
-          justification: prJustification || undefined,
-        }).catch(() => {});
-      }
-      const legitimacyNote = legitimacy ? ` · ተዓማኒነት፦ ${legitimacy.score}%` : "";
-      return {
-        reply: `🛒 የግዢ ጥያቄ ተቀምጧል፦ <b>${prTitle}</b> — ${prAmount.toLocaleString()} ETB${legitimacyNote} · ለባለቤቱ ማሳወቂያ ተልኳል።`,
-        ref: { table: "purchase_requests", id: pr.id },
-      };
-    }
-
-    case "damage_claim": {
-      if (!opts.fileId) return { reply: "📷 ፎቶ ያስፈልጋል። እባክዎ የተበላሹትን ከረጢቶች ፎቶ ከብዛቱ ጋር አብረው ይላኩ።" };
-
-      const reportedCount = Number(f.quantity) || 0;
-      if (!reportedCount) return { reply: "📝 የተበላሹትን ከረጢቶች ብዛት ያካትቱ።" };
-
-      const file = await getFileBytes(opts.fileId);
-      if (!file) return { reply: "❌ ፎቶው አልተገኘም። እባክዎ ድጋሚ ይላኩ።" };
-
-      let lotId: string | null = null;
-      if (f.lotCode) {
-        const lot = first<{ id: string }>(await sql`
-          select id from bag_lots where lower(lot_code) = lower(${String(f.lotCode).trim()}) limit 1
-        `);
-        if (lot) lotId = lot.id;
-      }
-
-      const processed = await processClaimPhoto(file.buffer, file.contentType, "bag", reportedCount);
-      const flags = new Set<string>(["telegram_needs_cosign", ...processed.flags]);
-
-      const [claim] = await sql<{ id: string }[]>`
-        insert into damage_claims (lot_id, quantity, source, worker, flags, status, captured_at, trust_score, ai_counted_bags)
-        values (${lotId}, ${reportedCount}, 'telegram', ${opts.userName}, ${Array.from(flags)},
-                'cosign_required', now(), ${processed.trustScore}, ${processed.photo.ai?.aiCountedBags ?? null})
-        returning id
-      `;
-      await insertClaimPhotos(claim.id, [processed.photo]);
-
-      const trustLevel =
-        processed.trustScore >= 70 ? "ከፍተኛ" : processed.trustScore >= 40 ? "መካከለኛ" : "ዝቅተኛ";
-      const aiNote =
-        processed.photo.ai?.aiCountedBags !== null && processed.photo.ai?.aiCountedBags !== undefined
-          ? ` · በ-AI የተቆጠረው፦ ${processed.photo.ai.aiCountedBags} ከረጢቶች`
-          : "";
-      const mismatchNote = flags.has("count_mismatch")
-        ? "\n⚠️ የቁጥር አለመጣጣም ታይቷል — ተቆጣጣሪው ያረጋግጣል።"
-        : "";
-      return {
-        reply:
-          `🛡️ የ${reportedCount} ከረጢቶች ብልሽት ሪፖርት ተቀምጧል${aiNote}።\n` +
-          `🔍 የ-AI እምነት ደረጃ፦ <b>${processed.trustScore}%</b> (${trustLevel})` +
-          mismatchNote +
-          `\n\nየተቆጣጣሪ ፊርማ ያስፈልጋል።`,
-        ref: { table: "damage_claims", id: claim.id },
-      };
-    }
-
-    case "purchase_items": {
-      const description = String(f.description || f.title || "Purchase item");
-      const amount = f.amount != null ? Number(f.amount) : null;
-      const [row] = await sql<{ id: string }[]>`
-        insert into purchase_item_reports (date, description, uom, qty, supplier, amount, cost_center, purchaser, reported_by, source)
-        values (${parseReportDate(f.date)}, ${description}, ${f.uom ? String(f.uom) : null},
-                ${f.qty != null ? Number(f.qty) : null}, ${f.supplier ? String(f.supplier) : null},
-                ${amount}, ${f.costCenter ? String(f.costCenter) : null},
-                ${f.purchaser ? String(f.purchaser) : opts.userName}, ${opts.userName}, 'telegram')
-        returning id
-      `;
-      return {
-        reply: `🧾 የግዢ ዕቃ ተቀምጧል፦ <b>${description}</b>${amount ? ` · ${Math.round(amount).toLocaleString()} ETB` : ""}።`,
-        ref: { table: "purchase_item_reports", id: row.id },
-      };
-    }
-
-    default:
-      return { reply: "✅ ደርሷል። ከማውጫው (menu) ውስጥ የሪፖርት ዓይነት ይምረጡ።" };
-  }
-}
-
 /** Writes the free-text capture types: daily report, material count, HR report. */
 async function saveCapture(session: any, user: any): Promise<{ reply: string; ref?: SubmissionRef }> {
   const capture = session.capture || {};
@@ -992,31 +799,6 @@ const NORM_RECEIPT = {
   edit: normaliseChoice(RECEIPT_BTN.edit),
 };
 
-const ASSET_FLOW_BY_CAP: Record<string, AssetFlowKind | undefined> = {
-  raw_material_received: "raw_material",
-  // The 🛒 button; the flow keeps its old kind name so no session, table or
-  // registry key has to change with it.
-  purchase: "tool_request",
-  pp_bag_damage: "pp_bag_damage",
-  production_report: "production_daily",
-  pp_bag_used: "pp_bag_used",
-  whiteness_check: "whiteness_check",
-  store_count: "store_count",
-  pp_bag_receipt: "pp_bag_receipt",
-  downtime: "downtime",
-  credit_payment: "credit_payment",
-  base_balance: "base_balance",
-  store_issue: "store_issue",
-  grv: "grv",
-  price_list: "price_list",
-  pp_bag_price: "pp_bag_price",
-  rm_credit_purchase: "rm_credit_purchase",
-  rm_credit_payment: "rm_credit_payment",
-  item_purchase: "item_purchase",
-  stationery_issue: "stationery_issue",
-  wht_holder: "wht_holder",
-  sales_report: "sales_invoice",
-};
 
 /**
  * Storage `kind` per flow, which is what decides retention.
@@ -1755,60 +1537,15 @@ async function startAssetFlow(
   kind: AssetFlowKind,
   menuButtons: string[]
 ): Promise<boolean> {
-  // The credit collection chooses from whatever is unpaid RIGHT NOW, so the
-  // list is read once here and carried in the draft. Read before the first
-  // question rather than at each step: the person should not be offered a sale
-  // that was settled while they were typing.
-  const draft: Record<string, string | number> = {};
-  if (kind === "credit_payment") {
-    const open = await openCreditInvoices().catch(() => []);
-    if (open.length === 0) {
-      await sendReportMenu(chatId, menuButtons, "✅ አሁን ያልተከፈለ የብድር ሽያጭ የለም።");
-      return false;
-    }
-    draft[INVOICES_KEY] = encodeInvoices(open);
+  // What the flow carries from its first question (unpaid invoices and loads,
+  // pending WHT holders, machines, bags in stock, this month's prices) — the
+  // same facts the web Data Submitter opens with (src/lib/flow-start.ts).
+  const seed = await seedFlowDraft(kind);
+  if (!seed.ok) {
+    await sendReportMenu(chatId, menuButtons, seed.message);
+    return false;
   }
-  // The bag price block opens with this month's prices already in it, so the
-  // person corrects what moved instead of retyping six figures.
-  // Raw-material credit payments choose from the loads still owed RIGHT NOW,
-  // read once here like the sales credit list above.
-  if (kind === "rm_credit_payment") {
-    const open = await openRmLoads().catch(() => []);
-    if (open.length === 0) {
-      await sendReportMenu(chatId, menuButtons, "✅ አሁን ያልተከፈለ የጥሬ ዕቃ ብድር የለም።");
-      return false;
-    }
-    draft[LOADS_KEY] = encodeLoads(open);
-  }
-  // The customers already waiting on a WHT receipt: a sale to one of them adds
-  // to their follow-up instead of asking for their phone again.
-  if (kind === "sales_invoice") {
-    const pending = await sql<{ id: string; company: string }[]>`
-      select id, company from wht_holders where status = 'pending' order by created_at desc limit 300
-    `.catch(() => []);
-    draft[WHT_PENDING_KEY] = JSON.stringify(pending.map((h) => ({ id: String(h.id), company: h.company })));
-  }
-  // The machine names already used, offered as buttons wherever a machine or
-  // car is asked for.
-  if (kind === "store_issue" || kind === "tool_request") {
-    draft[MACHINES_KEY] = JSON.stringify(await recentMachines().catch(() => []));
-  }
-  // PP bags used or damaged can only be bags in stock: the list, by company,
-  // comes from the stock check once, here, and travels in the draft.
-  if (kind === "pp_bag_used" || kind === "pp_bag_damage") {
-    const check = await reconcileBags().catch(() => null);
-    const inStock = (check?.rows ?? [])
-      .filter((r) => isCompanyBagKey(r.key))
-      .map((r) => ({ key: r.key, label: r.label, qty: r.counted ?? r.expected }))
-      .filter((b) => b.qty > 0);
-    draft[BAG_STOCK_KEY] = JSON.stringify(inStock);
-  }
-  if (kind === "pp_bag_price") {
-    const { prices } = await monthPrices(monthLabel()).catch(() => ({ prices: {} as Record<string, number> }));
-    for (const [k, v] of Object.entries(prices)) {
-      if ((BAG_KIND_KEYS as readonly string[]).includes(k) && Number(v) > 0) draft[oldBagPriceKey(k)] = Number(v);
-    }
-  }
+  const draft = seed.draft;
   const state: AssetFlowState = { kind, step: firstStep(kind), draft };
   session.state = "asset_entry";
   session.draft = undefined;
@@ -2930,20 +2667,7 @@ export async function POST(req: NextRequest) {
         // two identically-named product blocks, and the finance ones carry
         // "Talc" as both a brand and a raw material. A shared parser would have
         // to guess which column a line belonged to.
-        const parsed =
-          state.kind === "production_daily"
-            ? state.step === GRADE1_PASTE_STEP
-              ? parseGrade1Paste(val)
-              : parseProductionPaste(val)
-            : state.kind === "sales_invoice"
-              ? parseSalesPaste(val)
-              : state.kind === "raw_material"
-                ? state.step === GRADE1_PASTE_STEP
-                  ? parseGrade1RawPaste(val)
-                  : parseRawMaterialPaste(val)
-                : state.kind === "pp_bag_receipt"
-                  ? parsePpBagPaste(val)
-                : parseFinancePaste(val, { usdRate: state.kind === "price_list" });
+        const parsed = parseFlowPaste(state.kind, state.step, val);
         const filled = Object.keys(parsed.values).length;
         // The sales block may be answered by "-" instead: the reporter would
         // rather take the remaining questions one at a time. Nothing is lost —

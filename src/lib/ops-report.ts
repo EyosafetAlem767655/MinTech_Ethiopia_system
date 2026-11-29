@@ -133,6 +133,8 @@ export async function upsertOpsDay(entry: {
   stock?: Record<string, number>;
   bags?: Record<string, Record<string, number>>;
   rawText?: string;
+  /** "app" from the web Data Submitter. */
+  source?: "telegram" | "app";
 }): Promise<{ inserted: boolean }> {
   // The Mongo version did findOne → merge in JS → markModified ×4 → save,
   // a check-then-act race guarded only by the unique index. Here the merge is
@@ -150,7 +152,7 @@ export async function upsertOpsDay(entry: {
     values
       (${entry.dateLabel}, ${entry.date}, ${entry.reportedBy},
        ${jsonb(entry.delivered || {})}, ${jsonb(entry.received || {})}, ${jsonb(entry.stock || {})},
-       ${jsonb(bags)}, ${(entry.rawText || "").slice(0, 500)}, 'telegram')
+       ${jsonb(bags)}, ${(entry.rawText || "").slice(0, 500)}, ${entry.source ?? "telegram"})
     on conflict (date_label) do update set
       -- These three are flat maps, so a shallow jsonb merge is exactly right:
       -- keys absent from this paste keep their stored values.

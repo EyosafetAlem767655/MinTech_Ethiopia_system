@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 
 /**
  * Cross-platform "install this app" UX.
@@ -83,6 +84,8 @@ export function useInstall() {
 export default function InstallPrompt() {
   const { canInstall, installed, isIOS, promptInstall } = useInstall();
   const [dismissed, setDismissed] = useState(true); // start hidden; enable after mount
+  // The Data Submitter is its own app with its own install screen.
+  const onSubmitor = (usePathname() || "").startsWith("/data_submitor");
 
   useEffect(() => {
     setDismissed(localStorage.getItem(DISMISS_KEY) === "1");
@@ -93,7 +96,7 @@ export default function InstallPrompt() {
     setDismissed(true);
   };
 
-  if (installed || dismissed) return null;
+  if (installed || dismissed || onSubmitor) return null;
   // Nothing to offer: not iOS and no native prompt captured (yet).
   if (!canInstall && !isIOS) return null;
 

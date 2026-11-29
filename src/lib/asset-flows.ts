@@ -2944,9 +2944,12 @@ function reportDate(v: unknown): Date {
 
 export async function saveAssetReport(
   state: AssetFlowState,
-  reportedBy: string
+  reportedBy: string,
+  opts: { source?: "telegram" | "app" } = {}
 ): Promise<{ id: string; table: string }> {
   const d = state.draft;
+  // "app" for the web Data Submitter; every table already allows it.
+  const source = opts.source ?? "telegram";
 
   if (state.kind === "raw_material") {
     // Upserted on the day, like the ops report: filing the same day twice is a
@@ -2959,7 +2962,7 @@ export async function saveAssetReport(
               ${sql.json({ ...sectionMap(d, "received"), ...(d[GRADE1_STEP] === "yes" ? grade1Received(d) : {}) })},
               ${sql.json({})},
               ${sql.json({})},
-              ${reportedBy}, 'telegram')
+              ${reportedBy}, ${source})
       on conflict (date_label) do update set
         received = excluded.received,
         reported_by = excluded.reported_by,
@@ -2992,7 +2995,7 @@ export async function saveAssetReport(
         values (${date}, ${paidOn}, ${owner}, ${owner}, ${String(d.salesAgent || "").trim() || null},
                 ${String(d.driverName || "").trim() || null}, ${String(d.truckPlate || "").trim() || null},
                 ${material}, ${tonnes}, ${Math.round((total / tonnes) * 100) / 100}, ${total}, ${fee},
-                ${String(d.note || "") || null}, ${reportedBy}, 'telegram')
+                ${String(d.note || "") || null}, ${reportedBy}, ${source})
         returning id`;
       for (const [part, amount] of [["material", paidM], ["driver", paidD]] as const) {
         if (amount > 0) {
@@ -3031,7 +3034,7 @@ export async function saveAssetReport(
         how: "manual" as const,
       }))
     );
-    return saveAssetReport({ ...state, kind: "store_issue", draft: siv }, reportedBy);
+    return saveAssetReport({ ...state, kind: "store_issue", draft: siv }, reportedBy, opts);
   }
 
   if (state.kind === "item_purchase") {
@@ -3048,7 +3051,7 @@ export async function saveAssetReport(
         basis,
         figure: Number(basis === "unit" ? d.unitPrice : d.total) || 0,
         note: String(d.note || ""),
-        source: "telegram",
+        source,
       },
       reportedBy
     );
@@ -3179,13 +3182,13 @@ export async function saveAssetReport(
             ${month}, ${r.line},
             ${c.working.minutes}, ${c.working.days}, ${c.power.minutes}, ${c.power.days}, ${c.mech.minutes}, ${c.mech.days},
             ${c.elec.minutes}, ${c.elec.days}, ${c.raw.minutes}, ${c.raw.days}, ${c.total.minutes}, ${c.total.days},
-            ${reportedBy}, 'telegram')`;
+            ${reportedBy}, ${source})`;
       }
       const [row] = await tx<{ id: string }[]>`
         insert into downtime_months (month, stoppages, total_hours, extraction, tg_file_ids, reported_by, source)
         values (${month}, ${sheet.rows.length}, ${lostHours},
                 ${state.extraction ? tx.json({ ...state.extraction }) : null},
-                ${state.photoFileIds || []}, ${reportedBy}, 'telegram')
+                ${state.photoFileIds || []}, ${reportedBy}, ${source})
         on conflict (month) do update set
           stoppages = excluded.stoppages,
           total_hours = excluded.total_hours,
@@ -3211,7 +3214,7 @@ export async function saveAssetReport(
     // a department that did not file it.
     const [row] = await sql<{ id: string }[]>`
       insert into pp_bag_purchases (date, bags, reported_by, filed_by_dept, source)
-      values (${reportDate(d.date)}, ${sql.json(bagsReceived(d))}, ${reportedBy}, 'asset', 'telegram')
+      values (${reportDate(d.date)}, ${sql.json(bagsReceived(d))}, ${reportedBy}, 'asset', ${source})
       returning id`;
     return { id: row.id, table: "pp_bag_purchases" };
   }
@@ -3236,7 +3239,7 @@ export async function saveAssetReport(
     const date = reportDate(d.date);
     const [row] = await sql<{ id: string }[]>`
       insert into store_counts (date, date_label, groups, items, counted_by, source)
-      values (${date}, ${eatDateLabel(date)}, ${groups}, ${sql.json(items)}, ${reportedBy}, 'telegram')
+      values (${date}, ${eatDateLabel(date)}, ${groups}, ${sql.json(items)}, ${reportedBy}, ${source})
       returning id`;
     return { id: row.id, table: "store_counts" };
   }
@@ -3252,12 +3255,12 @@ export async function saveAssetReport(
       ? await sql<{ id: string }[]>`
           insert into production_reports (date, fgr_no, reported_by, products, grade1, source)
           values (${date}, ${String(d.fgrNo || "") || null}, ${reportedBy},
-                  ${sql.json(jsonMap(d, PROD_PREFIX, PRODUCTION_PRODUCTS))}, ${sql.json(grade1)}, 'telegram')
+                  ${sql.json(jsonMap(d, PROD_PREFIX, PRODUCTION_PRODUCTS))}, ${sql.json(grade1)}, ${source})
           returning id`
       : await sql<{ id: string }[]>`
           insert into production_reports (date, fgr_no, reported_by, products, source)
           values (${date}, ${String(d.fgrNo || "") || null}, ${reportedBy},
-                  ${sql.json(jsonMap(d, PROD_PREFIX, PRODUCTION_PRODUCTS))}, 'telegram')
+                  ${sql.json(jsonMap(d, PROD_PREFIX, PRODUCTION_PRODUCTS))}, ${source})
           returning id`;
 
     // Stock and delivered both belong to the day's ops row, which is where the
@@ -3282,6 +3285,7 @@ export async function saveAssetReport(
         delivered: deliveredMap,
         bags,
         rawText: `የቀኑ የምርት ሪፖርት · FGR ${String(d.fgrNo || "—")}`,
+        source,
       });
     }
     return { id: row.id, table: "production_reports" };
@@ -3299,7 +3303,7 @@ export async function saveAssetReport(
     const [row] = await sql<{ id: string }[]>`
       insert into pp_bag_damage_reports (date, reason, quantity, reported_by, source)
       values (${reportDate(d.date)}, ${String(d.reason || "")}, ${total},
-              ${reportedBy}, 'telegram')
+              ${reportedBy}, ${source})
       returning id`;
 
     if (piles.length > 0) {
@@ -3384,7 +3388,7 @@ export async function saveAssetReport(
         tin,
         extraction: state.extraction ? sql.json({ ...state.extraction }) : null,
         reported_by: reportedBy,
-        source: "telegram",
+        source,
       },
       { source: "asset-flows", optional: ["banks", "tin", "wht_withheld"] }
     );
@@ -3408,7 +3412,7 @@ export async function saveAssetReport(
         const phone = String(d[SALES_WHT_PHONE_STEP] || "").trim();
         const [holder] = await sql<{ id: string }[]>`
           insert into wht_holders (company, phone, description, registered_by, source)
-          values (${customer}, ${phone}, ${note}, ${reportedBy}, 'telegram')
+          values (${customer}, ${phone}, ${note}, ${reportedBy}, ${source})
           returning id`.catch((e) => {
           console.error("WHT holder from sale skipped:", e);
           return [] as { id: string }[];
@@ -3428,7 +3432,7 @@ export async function saveAssetReport(
     // reconcile. Re-filing replaces the day's lines rather than adding to them.
     const [row] = await sql<{ id: string }[]>`
       insert into pp_bag_usage (date_label, date, reported_by, source)
-      values (${opsDateLabel(date)}, ${date}, ${reportedBy}, 'telegram')
+      values (${opsDateLabel(date)}, ${date}, ${reportedBy}, ${source})
       on conflict (date_label) do update set
         reported_by = excluded.reported_by,
         updated_at = now()
@@ -3462,7 +3466,7 @@ export async function saveAssetReport(
       values (${date}, ${opsDateLabel(date)}, ${Number(d.quarter) || 1},
               ${String(d.productCode || "")}, ${Math.round(Number(d.line) || 0)},
               ${sql.json(readings)}, ${whitenessAverage(readings)},
-              ${reportedBy}, 'telegram')
+              ${reportedBy}, ${source})
       on conflict (date_label, quarter, product_code, line) do update set
         readings = excluded.readings,
         avg = excluded.avg,
@@ -3482,7 +3486,7 @@ export async function saveAssetReport(
               ${sql.json(jsonMap(d, BRAND_PREFIX, PRODUCT_ORDER))},
               ${sql.json({ ...jsonMap(d, MATERIAL_PREFIX, FINANCE_RAW_MATERIALS), ...grade1Lines(d, G1_MATERIAL_PREFIX, FINANCE_RAW_MATERIALS) })},
               ${sql.json(jsonMap(d, BAG_PREFIX, BAG_KIND_KEYS))},
-              ${reportedBy}, 'telegram')
+              ${reportedBy}, ${source})
       on conflict (month) do update set
         products = excluded.products,
         raw_materials = excluded.raw_materials,
@@ -3588,7 +3592,7 @@ export async function saveAssetReport(
             reported_by: reportedBy,
             tg_file_ids: photos,
             extraction,
-            source: "telegram",
+            source,
           },
           { optional: ["tg_file_ids"], source: "asset-flows", client: tx }
         )
@@ -3608,7 +3612,7 @@ export async function saveAssetReport(
             reported_by: reportedBy,
             tg_file_ids: photos,
             extraction,
-            source: "telegram",
+            source,
           },
           { optional: ["tg_file_ids"], source: "asset-flows", client: tx }
         );
@@ -3679,7 +3683,7 @@ export async function saveAssetReport(
     };
     const [row] = await sql<{ id: string }[]>`
       insert into monthly_price_lists (month, prices, usd_rate, reported_by, source)
-      values (${month}, ${sql.json(prices)}, ${Number(d.usdRate) || null}, ${reportedBy}, 'telegram')
+      values (${month}, ${sql.json(prices)}, ${Number(d.usdRate) || null}, ${reportedBy}, ${source})
       on conflict (month) do update set
         prices = excluded.prices,
         usd_rate = excluded.usd_rate,
@@ -3699,11 +3703,11 @@ export async function saveAssetReport(
     if (Object.keys(bags).length === 0) throw new Error("No PP bag price was entered.");
     const [row] = await sql<{ id: string }[]>`
       insert into monthly_price_lists (month, prices, reported_by, source)
-      values (${month}, ${sql.json(bags)}, ${reportedBy}, 'telegram')
+      values (${month}, ${sql.json(bags)}, ${reportedBy}, ${source})
       on conflict (month) do update set
         prices = monthly_price_lists.prices || excluded.prices,
         reported_by = excluded.reported_by,
-        source = 'telegram',
+        source = ${source},
         updated_at = now()
       returning id`;
     return { id: row.id, table: "monthly_price_lists" };
@@ -3715,7 +3719,7 @@ export async function saveAssetReport(
     const description = String(d.description || "") || null;
     const [row] = await sql<{ id: string }[]>`
       insert into wht_holders (company, phone, description, registered_by, source)
-      values (${company}, ${phone}, ${description}, ${reportedBy}, 'telegram')
+      values (${company}, ${phone}, ${description}, ${reportedBy}, ${source})
       returning id`;
 
     // The customer is texted the moment they are registered rather than at the
@@ -3749,7 +3753,7 @@ export async function saveAssetReport(
       machine: d.machine && d.machine !== NO_MACHINE ? String(d.machine) : null,
       tg_file_id: state.photoFileId || null,
       requested_by: reportedBy,
-      source: "telegram",
+      source,
       status: "pending",
       legitimacy: state.check ? sql.json({ ...state.check }) : null,
     },

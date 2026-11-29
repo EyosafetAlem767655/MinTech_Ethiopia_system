@@ -20,10 +20,18 @@ const PUBLIC_PREFIXES = [
   "/favicon",
 ];
 
+// The web Data Submitter (owner, 29 Nov 2026): its own login (bot name +
+// password, 2-minute idle), checked inside every /api/submit route. Exact
+// paths, so nothing else under a similar name becomes public. The dashboard
+// cookie is never needed or honoured here.
+const PUBLIC_EXACT = new Set(["/data_submitor", "/data_submitor/", "/data_submitor.webmanifest", "/offline.html"]);
+const PUBLIC_SUBMIT_API = "/api/submit/";
+
 export async function middleware(req: NextRequest) {
   if (isAuthDisabled()) return NextResponse.next();
   const { pathname } = req.nextUrl;
   if (PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) return NextResponse.next();
+  if (PUBLIC_EXACT.has(pathname) || pathname.startsWith(PUBLIC_SUBMIT_API)) return NextResponse.next();
 
   // Authentication: pure-crypto signature check, no network. A valid signature
   // means this cookie was minted by a real ADMIN_PASSWORD login.

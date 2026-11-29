@@ -1,0 +1,21 @@
+{
+  "name": "MinTech Data Submitter",
+  "short_name": "MT Submit",
+  "description": "MinTech Ethiopia — file every daily report from one shared device. Each employee logs in with their own name and password.",
+  "id": "/data_submitor/",
+  "start_url": "/data_submitor",
+  "scope": "/data_submitor",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fbf7f4",
+  "theme_color": "#8a3622",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "/screenshots/narrow.png", "sizes": "1080x1920", "type": "image/png", "form_factor": "narrow", "label": "MinTech Data Submitter" },
+    { "src": "/screenshots/wide.png", "sizes": "1280x800", "type": "image/png", "form_factor": "wide", "label": "MinTech Data Submitter" }
+  ]
+}

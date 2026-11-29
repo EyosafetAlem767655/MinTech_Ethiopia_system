@@ -13,7 +13,7 @@ import { NAV_ITEMS, isActive } from "@/lib/nav";
  */
 export default function BottomNav() {
   const pathname = usePathname();
-  if (pathname === "/login") return null;
+  if (pathname === "/login" || pathname.startsWith("/data_submitor")) return null;
   return (
     <nav className="fixed bottom-0 inset-x-0 z-50 glass border-t border-clay-100 pb-[env(safe-area-inset-bottom)] lg:hidden">
       <div className="max-w-lg mx-auto grid grid-cols-8">

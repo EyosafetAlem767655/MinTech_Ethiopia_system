@@ -55,8 +55,9 @@ export async function GET(req: NextRequest) {
      *
      * `bot_activity` is where that feed reads from, so the two panels now
      * answer from one source and cannot disagree. It counts submissions made
-     * through the BOT; the handful filed from the webapp do not pass through
-     * it, which is why the panel says so out loud.
+     * through the BOT and through the web Data Submitter (/data_submitor),
+     * which logs each save here the same way (chat_id 'web'). Reports entered
+     * on the dashboard itself do not pass through it.
      */
     sql<{ who: string; day: string; n: string }[]>`
       select lower(trim(actor)) as who,

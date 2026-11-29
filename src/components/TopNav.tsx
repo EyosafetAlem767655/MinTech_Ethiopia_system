@@ -36,7 +36,7 @@ export default function TopNav() {
     window.location.reload();
   };
 
-  if (pathname === "/login") return null;
+  if (pathname === "/login" || pathname.startsWith("/data_submitor")) return null;
 
   return (
     <nav className="sticky top-0 z-40 hidden border-b border-clay-100 glass lg:block">

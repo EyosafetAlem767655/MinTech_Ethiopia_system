@@ -43,6 +43,17 @@ export const GUIDE: GuideSection[] = [
         href: "/login",
       },
       {
+        title: "📋 Data Submitter (web, without Telegram)",
+        body: [
+          "A second way to file every bot report: open min-tech-ethiopia-system.vercel.app/data_submitor. It asks to be installed on the device the first time (Install, or on iPhone Share → Add to Home Screen).",
+          "Built for one shared device: each employee logs in with the same full name and password as the bot, every time. It logs out by itself after 2 minutes without a tap (a 30-second warning comes first), and the Log out button is always at the top.",
+          "Each person sees only the reports the bot menu gives them. Templates are tables: type the figures in the boxes, Enter moves to the next box, totals add up as you type.",
+          "An unfinished report is kept on the server for 24 hours: after the next login it offers ▶ Continue. Nothing is left on the shared device.",
+          "What is filed here is saved exactly as from the bot (marked as from the app), counts on the attendance calendar, and sends the same alerts. Logging in on the web does not log anyone out of Telegram.",
+        ],
+        href: "/data_submitor",
+      },
+      {
         title: "The sections",
         body: [
           "☀️ Brief: the whole company at a glance.",

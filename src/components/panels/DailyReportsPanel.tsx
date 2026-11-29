@@ -269,7 +269,7 @@ export default function DailyReportsPanel() {
  *
  * Counts come from `bot_activity`, which is also what the Recent submissions
  * feed reads — so what this shows and what that lists can never disagree. It is
- * bot submissions only; the few rows filed from the webapp do not pass through
+ * bot and web Data Submitter submissions; reports entered on the dashboard do not pass through
  * it, and the caption says so rather than letting the reader assume otherwise.
  */
 
