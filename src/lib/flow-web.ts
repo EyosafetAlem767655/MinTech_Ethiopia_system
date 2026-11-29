@@ -3,6 +3,7 @@ import {
   PURCHASE_ITEM_STEP,
   PURCHASE_MATCH_STEP,
   applyPurchaseItemMatch,
+  newGroupStep,
   assetPreview,
   isSkip,
   parseQty,
@@ -13,9 +14,11 @@ import {
   type AssetStep,
 } from "@/lib/asset-flows";
 import { FLOW_TITLE } from "@/lib/flow-titles";
+import { SALES_PRODUCT_PREFIX, salesProductKey } from "@/lib/sales-invoice";
+import { DELIVERY_PRODUCTS } from "@/lib/products";
 import { parseFlowPaste } from "@/lib/flow-paste";
 import { GRV_LINES_STEP, GRV_MATCH_OK, GRV_MATCH_STEP, SIV_COUNT_STEP, setGrvLines, type GrvLine } from "@/lib/grv-lines";
-import { STORE_ITEM_BY_KEY, type StoreUnit } from "@/lib/store-items";
+import { ADDED_GROUP, GROUP_BY_KEY, STORE_ITEM_BY_KEY, type StoreUnit } from "@/lib/store-items";
 import { HOURS_KINDS, cellKey, isCellKey, normaliseCell, type HoursKind } from "@/lib/downtime-sheet";
 
 /**
@@ -178,7 +181,7 @@ export function cleanLines(lines: WebLine[] | undefined): GrvLine[] {
         cost: Number(l.cost) > 0 ? Number(l.cost) : null,
         ...(l.machine ? { machine: String(l.machine).trim().slice(0, 80) } : {}),
         match: item ? item.key : null,
-        group: item ? item.group : String(l.group || "added"),
+        group: item ? item.group : GROUP_BY_KEY.has(String(l.group)) ? String(l.group) : ADDED_GROUP,
         unit: (item ? item.unit : (l.unit as StoreUnit)) || "pcs",
         how: item ? ((l.how as GrvLine["how"]) || "manual") : l.how === "pending" || !l.how ? "pending" : "manual",
       } as GrvLine;
@@ -210,6 +213,10 @@ export function effectiveDraft(
     if (lines.length > 0) {
       setGrvLines(draft, lines);
       if (input.kind === "store_issue") draft[SIV_COUNT_STEP] = lines.length;
+      // A new item's group was picked beside it on the page.
+      lines.forEach((l, i) => {
+        if (!l.match && l.group && l.group !== ADDED_GROUP) draft[newGroupStep(i + 1)] = l.group;
+      });
       // The page shows every match beside its line; reaching the review is the confirmation.
       draft[GRV_MATCH_STEP] = lines.every((l) => l.how !== "pending") ? GRV_MATCH_OK : "";
     }
@@ -221,6 +228,15 @@ export function effectiveDraft(
     const picked = draft[PURCHASE_MATCH_STEP];
     applyPurchaseItemMatch(draft);
     if (picked !== undefined && picked !== "") draft[PURCHASE_MATCH_STEP] = picked;
+  }
+
+  // A brand left empty on the sales report was not sold: 0 (owner, 29 Nov 2026).
+  // Only the brand quantities — every other empty field is still asked for.
+  if (input.kind === "sales_invoice") {
+    for (const code of DELIVERY_PRODUCTS) {
+      const k = salesProductKey(code);
+      if (draft[k] === undefined || draft[k] === "") draft[k] = 0;
+    }
   }
 
   const tableProblems: Record<string, string[]> = {};
@@ -362,7 +378,11 @@ export function describeFlow(input: WebFlowInput, server: WebFlowServerState): D
       const issue = input.kind === "store_issue";
       fields.push({ ...base, type: "lines", label: "Items · ዕቃዎች", lines: { issue, withCost: !issue } });
       const lines = cleanLines(input.lines);
-      if (lines.length === 0) missing.push(step.id);
+      const noQty = (input.lines || []).filter((l) => String(l.name || "").trim() && !(Number(l.qty) > 0)).length;
+      if (noQty > 0) {
+        missing.push(step.id);
+        errors[step.id] = `🔢 ${noQty} ዕቃ ብዛት የለውም · ${noQty} item(s) need a quantity`;
+      } else if (lines.length === 0) missing.push(step.id);
       else if (lines.some((l) => l.how === "pending")) {
         missing.push(step.id);
         errors[step.id] = "🔎 ዕቃዎቹን ከመጋዘን ዝርዝሩ ጋር ያገናኙ · Match the items to the store list";
@@ -371,6 +391,14 @@ export function describeFlow(input: WebFlowInput, server: WebFlowServerState): D
     }
     // Shown beside each line on the page; nothing to ask separately.
     if (step.id === GRV_MATCH_STEP || step.id === SIV_COUNT_STEP) continue;
+    if (step.id.startsWith("newGrp:")) {
+      // Picked beside the new item in the list; still needed if it was not.
+      if (!draft[step.id]) {
+        missing.push(GRV_LINES_STEP);
+        errors[GRV_LINES_STEP] = "🆕 ለአዲሱ ዕቃ ክፍል ይምረጡ · Pick a group for each new item";
+      }
+      continue;
+    }
 
     if (input.kind === "downtime" && (step.id === DOWNTIME_ROWS_STEP || step.type === "photos")) {
       if (step.type === "photos") {
@@ -401,8 +429,10 @@ export function describeFlow(input: WebFlowInput, server: WebFlowServerState): D
       continue;
     }
 
+    const brand = input.kind === "sales_invoice" && step.id.startsWith(SALES_PRODUCT_PREFIX);
     const field: WebField = {
       ...base,
+      ...(brand ? { optional: true } : {}),
       type: step.type as WebFieldType,
       value: answers[step.id] ?? (input.answers?.[step.id] as string | number | undefined),
       error: errors[step.id],
@@ -415,10 +445,11 @@ export function describeFlow(input: WebFlowInput, server: WebFlowServerState): D
     }
     fields.push(field);
     const v = draft[step.id];
-    if (!step.skippable && (v === undefined || v === "")) missing.push(step.id);
+    if (!step.skippable && !brand && (v === undefined || v === "")) missing.push(step.id);
   }
 
-  return { title: FLOW_TITLE[input.kind], fields, answers, missing, errors };
+  for (const f of fields) if (!f.error && errors[f.id]) f.error = errors[f.id];
+  return { title: FLOW_TITLE[input.kind], fields, answers, missing: [...new Set(missing)], errors };
 }
 
 function hoursLines(draft: Record<string, string | number>): number[] {

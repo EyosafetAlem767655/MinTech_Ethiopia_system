@@ -157,24 +157,29 @@ export default function SubmitorApp() {
 
   if (!mounted) return <Splash />;
 
-  // Ask to be installed every time it is opened in a browser, until it is.
-  if (!installed && !skipInstall) {
-    return <InstallGate canInstall={canInstall} isIOS={isIOS} promptInstall={promptInstall} onSkip={() => setSkipInstall(true)} />;
-  }
+  // Offered every time it is opened in a browser, until it is installed — one
+  // small banner with an Install button, as on the dashboard.
+  const banner =
+    !installed && !skipInstall && (canInstall || isIOS) ? (
+      <InstallBanner canInstall={canInstall} isIOS={isIOS} promptInstall={promptInstall} onClose={() => setSkipInstall(true)} />
+    ) : null;
 
   if (checking) return <Splash />;
 
   if (!me) {
     return (
-      <Login
-        note={loginNote}
-        online={online}
-        onLoggedIn={async () => {
-          setLoginNote("");
-          const r = await loadMe();
-          if (r?.draft) setScreen({ name: "home" });
-        }}
-      />
+      <>
+        <Login
+          note={loginNote}
+          online={online}
+          onLoggedIn={async () => {
+            setLoginNote("");
+            const r = await loadMe();
+            if (r?.draft) setScreen({ name: "home" });
+          }}
+        />
+        {banner}
+      </>
     );
   }
 
@@ -218,6 +223,7 @@ export default function SubmitorApp() {
         {screen.name === "sales" && <SalesReview onBack={goHome} />}
         {screen.name === "done" && <Done title={screen.title} notes={screen.notes} onNew={goHome} onLogout={() => logout("logout")} />}
       </main>
+      {banner}
       {idleLeft !== null && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-6" onClick={() => (lastActivity.current = Date.now())}>
           <div className="card w-full max-w-sm p-6 text-center animate-scale-in">
@@ -270,50 +276,36 @@ function Header({ name, onLogout, onHome }: { name: string; onLogout: () => void
   );
 }
 
-function InstallGate({
+function InstallBanner({
   canInstall,
   isIOS,
   promptInstall,
-  onSkip,
+  onClose,
 }: {
   canInstall: boolean;
   isIOS: boolean;
   promptInstall: () => Promise<boolean>;
-  onSkip: () => void;
+  onClose: () => void;
 }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-clay-800 to-clay-950 p-6">
-      <div className="card w-full max-w-md p-7 text-center animate-scale-in">
-        <img src="/icons/icon-192.png" alt="" className="mx-auto h-20 w-20 rounded-2xl shadow" />
-        <h1 className="mt-4 font-display text-xl font-bold text-stone-900">MinTech Data Submitter</h1>
-        <p className="mt-1 text-sm text-stone-600">
-          ይህን መተግበሪያ በዚህ መሣሪያ ላይ ይጫኑ — ሁሉም ሠራተኞች በራሳቸው ስም እና የይለፍ ቃል ሪፖርት ያስገባሉ።
-        </p>
-        <p className="mt-1 text-xs text-stone-500">Install this app on this device. Every employee files their reports with their own name and password.</p>
-        {canInstall ? (
-          <button
-            onClick={async () => {
-              const ok = await promptInstall();
-              if (!ok) return;
-            }}
-            className="mt-5 w-full rounded-xl bg-clay-800 py-3.5 text-base font-bold text-white shadow active:scale-[0.98]"
-          >
-            📲 ጫን · Install
+    <div className="fixed inset-x-0 bottom-20 z-[60] px-4 pb-[env(safe-area-inset-bottom)]">
+      <div className="mx-auto flex max-w-lg items-center gap-3 rounded-2xl border border-clay-100 bg-white/95 p-3 shadow-[0_8px_30px_rgba(62,22,13,0.18)] backdrop-blur">
+        <img src="/icons/submitor/icon-192.png" alt="" className="h-10 w-10 rounded-xl" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-bold text-stone-900">Install the app</p>
+          {isIOS && !canInstall && (
+            <p className="text-[11px] leading-snug text-stone-500">
+              <b>Share</b> → <b>Add to Home Screen</b>
+            </p>
+          )}
+        </div>
+        {canInstall && (
+          <button onClick={() => promptInstall()} className="shrink-0 rounded-full bg-clay-700 px-4 py-2 text-xs font-bold text-white active:scale-95">
+            Install
           </button>
-        ) : isIOS ? (
-          <div className="mt-5 rounded-xl bg-clay-50 p-4 text-left text-sm text-stone-700">
-            <p className="font-bold">iPhone / iPad:</p>
-            <p>1. ከታች ያለውን <b>Share</b> (⬆️) ይንኩ · Tap <b>Share</b></p>
-            <p>2. <b>Add to Home Screen</b> ይምረጡ · Choose <b>Add to Home Screen</b></p>
-          </div>
-        ) : (
-          <div className="mt-5 rounded-xl bg-clay-50 p-4 text-left text-sm text-stone-700">
-            <p>በ <b>Chrome</b> ወይም <b>Edge</b> ይክፈቱት፣ ከዚያ በአድራሻ መስመሩ ያለውን የመጫኛ ምልክት (⊕) ወይም ከምናሌው «Install app» ይጫኑ።</p>
-            <p className="mt-1 text-xs text-stone-500">Open it in Chrome or Edge and use the install icon in the address bar, or “Install app” in the menu.</p>
-          </div>
         )}
-        <button onClick={onSkip} className="mt-3 w-full rounded-xl py-2.5 text-sm font-bold text-stone-500 hover:bg-stone-50">
-          አሁን አይደለም — በአሳሹ ቀጥል · Not now, continue in the browser
+        <button onClick={onClose} aria-label="Dismiss" className="shrink-0 rounded-full px-2 py-1 text-stone-400">
+          ✕
         </button>
       </div>
     </div>
@@ -349,7 +341,7 @@ function Login({ note, online, onLoggedIn }: { note: string; online: boolean; on
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-clay-800 to-clay-950 p-5">
       <form onSubmit={submit} autoComplete="off" className="card w-full max-w-sm p-7 animate-scale-in">
         <div className="text-center">
-          <img src="/icons/icon-192.png" alt="" className="mx-auto h-14 w-14 rounded-xl" />
+          <img src="/icons/submitor/icon-192.png" alt="" className="mx-auto h-14 w-14 rounded-xl" />
           <h1 className="mt-3 font-display text-lg font-bold text-stone-900">ይግቡ · Log in</h1>
           <p className="text-xs text-stone-500">በቦቱ ላይ በሚገቡበት ስም እና የይለፍ ቃል · Your bot name and password</p>
         </div>

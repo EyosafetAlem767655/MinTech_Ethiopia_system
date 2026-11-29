@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, focusNextOnEnter, newId, thisMonthEat, todayEat, uploadFile } from "@/components/submitor/api";
 import type { Cap } from "@/components/submitor/SubmitorApp";
 import TableField from "@/components/submitor/TableField";
-import LinesField, { type Line } from "@/components/submitor/LinesField";
+import ItemPicker, { type Line } from "@/components/submitor/ItemPicker";
 import HoursField from "@/components/submitor/HoursField";
 
 /**
@@ -523,16 +523,7 @@ function FieldInput({
     case "table":
       return <TableField sections={f.table?.sections || []} cells={input.tables[f.id] || {}} onCell={onCell} />;
     case "lines":
-      return (
-        <LinesField
-          lines={input.lines}
-          issue={!!f.lines?.issue}
-          withCost={!!f.lines?.withCost}
-          busy={busy === "match"}
-          onChange={onLines}
-          onMatch={onMatch}
-        />
-      );
+      return <ItemPicker lines={input.lines} issue={!!f.lines?.issue} withCost={!!f.lines?.withCost} onChange={onLines} />;
     case "hours":
       return (
         <HoursField

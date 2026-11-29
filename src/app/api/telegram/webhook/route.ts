@@ -100,7 +100,7 @@ import {
 } from "@/lib/store-voucher";
 import { costsAt } from "@/lib/store-costs";
 import { monthPrices } from "@/lib/month-prices";
-import { SALES_KEYS, parseSalesPaste, salesEditBlock, salesMissing } from "@/lib/sales-invoice";
+import { SALES_KEYS, parseSalesPaste, salesEditBlock, salesMissing, salesProductKey } from "@/lib/sales-invoice";
 import {
   SALES_MANAGER_CAP,
   approveSale,
@@ -1306,7 +1306,8 @@ async function matchGrvIntoDraft(
 ): Promise<void> {
   const isIssue = started.kind === "store_issue";
   const { result, gaveUp } = await readWithBusyRetry(
-    () => matchGrvLines(grvLines(started.draft), { mode: isIssue ? "issue" : "receive" }),
+    // By name (no AI): exact, else the one clearly similar item, else new.
+    () => matchGrvLines(grvLines(started.draft), { mode: isIssue ? "issue" : "receive", noAi: true }),
     {
     onWait: busyWaitNotice(chatId),
     deadlineMs: Date.parse(started.readingSince || "") + READ_DEADLINE_MS || Date.now() + READ_DEADLINE_MS,
@@ -2695,6 +2696,14 @@ export async function POST(req: NextRequest) {
           }
         }
         Object.assign(state.draft, parsed.values);
+        // A brand left blank on the sales block was not sold: 0, not a question
+        // (owner, 29 Nov 2026). Only the brand lines — every other blank is still asked.
+        if (state.kind === "sales_invoice") {
+          for (const code of PRODUCT_ORDER) {
+            const k = salesProductKey(code);
+            if (state.draft[k] === undefined || state.draft[k] === "") state.draft[k] = 0;
+          }
+        }
 
         // A pasted value still has to pass the step's own validator. Clearing a
         // bad one drops it back to being asked for, rather than storing an FGR

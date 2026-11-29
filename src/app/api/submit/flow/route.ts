@@ -173,7 +173,7 @@ export async function POST(req: NextRequest) {
     // The bot's own matcher, on the lines as typed. A line already decided keeps its match.
     const lines = cleanLines(input.lines);
     if (lines.length === 0) return json({ error: "ዕቃ ያስገቡ · Add at least one item." }, 400);
-    const result = await matchGrvLines(lines, { mode: kind === "store_issue" ? "issue" : "receive" });
+    const result = await matchGrvLines(lines, { mode: kind === "store_issue" ? "issue" : "receive", noAi: true });
     if (!result.ok) {
       await logError({ source: "data-submitor", kind: "grv_match_failed", message: result.error, actor: user.fullName }).catch(() => {});
       return json({ error: "⚠️ ዕቃዎቹን ማገናኘት አልተቻለም። እያንዳንዱን በእጅ ይምረጡ ወይም ቆይተው ይሞክሩ። · Matching failed; pick each item by hand or try again." }, 502);

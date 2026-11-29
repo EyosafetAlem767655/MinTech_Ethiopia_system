@@ -104,7 +104,7 @@ const SYSTEM_ISSUE =
  */
 export async function matchGrvLines(
   typed: (TypedGrvLine | GrvLine)[],
-  opts: { mode?: "receive" | "issue" } = {}
+  opts: { mode?: "receive" | "issue"; noAi?: boolean } = {}
 ): Promise<Retryable<GrvLine[]>> {
   const issue = opts.mode === "issue";
   const items = allStoreItems();
@@ -128,6 +128,21 @@ export async function matchGrvLines(
 
   const open = out.map((l, i) => ({ l, i })).filter(({ l }) => l.how === "pending");
   if (open.length === 0) return { ok: true, data: out.map(applyDrums) };
+
+  // Name matching only (owner, 29 Nov 2026): the exact name, else the one
+  // unmistakably similar item, else a NEW item whose group the person picks.
+  if (opts.noAi) {
+    for (const { l } of open) {
+      const guess = fuzzyMatch(l, items, issue);
+      Object.assign(
+        l,
+        guess
+          ? { match: guess.key, group: guess.group, unit: guess.unit, how: "fuzzy" }
+          : { match: null, group: ADDED_GROUP, unit: "pcs", how: "fuzzy" }
+      );
+    }
+    return { ok: true, data: out.map(applyDrums) };
+  }
 
   const catalogue = items.map((it) => `${it.key} | ${GROUP_BY_KEY.get(it.group)?.label ?? it.group} | ${it.name} | ${it.unit}`).join("\n");
   const groups = STORE_GROUPS.map((g) => `${g.key} = ${g.label}`).join("\n");

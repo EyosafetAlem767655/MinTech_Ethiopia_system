@@ -326,12 +326,15 @@ export function owedChoices(draft: Record<string, string | number>) {
 export const OWED_STEP = "owed";
 
 /**
- * How a payment is entered, asked FIRST:
+ * How a payment is entered (owner, 29 Nov 2026): the unpaid loads are listed
+ * FIRST and the ones paid are ticked — one or several. Then, when several are
+ * ticked:
  *
- *   * each ("per invoice"): tick the loads, then an amount for each one;
- *   * total ("bulk"): who is paid and how much in all. Nothing to add up first:
- *     their oldest load is paid off, then the next, and what is left over goes
- *     on the next one as a part payment.
+ *   * total ("bulk"): one amount in all, put on the ticked loads oldest first;
+ *     what is left over goes on the next ticked one as a part payment;
+ *   * each ("per invoice"): an amount for each ticked load.
+ *
+ * One ticked load is simply its own amount.
  */
 export type PayMode = "each" | "total";
 export const PAY_MODE_STEP = "payMode";
@@ -348,8 +351,11 @@ export const eachAmountStep = (i: number) => `amt${i}`;
  * what it was.
  */
 export function payModeOf(draft: Record<string, string | number>): PayMode {
-  if (draft[PAY_MODE_STEP] === "each") return "each";
-  return "total";
+  // A draft from before the tick list (one "uuid|part" pick and an amount) is one load paid in all.
+  if (String(draft[OWED_STEP] || "").includes("|")) return "total";
+  const ticked = String(draft[OWED_STEP] || "").split(",").filter((c) => c.trim()).length;
+  if (ticked > 1 && draft[PAY_MODE_STEP] === "total") return "total";
+  return "each";
 }
 
 /** Who is owed: the quarry owner for the raw material, the driver for the fee. */
@@ -388,19 +394,7 @@ export function payeeChoices(draft: Record<string, string | number>) {
   return out;
 }
 
-/** The payee picked, or the only one there is. */
-function pickedPayee(draft: Record<string, string | number>): string {
-  const groups = payeeGroups(draft);
-  return groups.length === 1 ? groups[0].code : String(draft[PAYEE_STEP] || "");
-}
 
-/** What a bulk payment can be put on: the payee's unpaid items, oldest first. */
-function bulkItems(draft: Record<string, string | number>): OwedItem[] {
-  const code = pickedPayee(draft);
-  if (code === PAYEE_ALL) return owedItems(draft);
-  const ids = new Set(payeeGroups(draft).find((g) => g.code === code)?.list.map((o) => o.code) ?? []);
-  return owedItems(draft).filter((o) => ids.has(o.code));
-}
 
 /**
  * The items this payment is put on, oldest first: the ticked ones on a
@@ -414,16 +408,15 @@ export function chosenOwedList(draft: Record<string, string | number>): OwedItem
     const [id, part] = raw.split("|");
     return items.filter((o) => o.load.id === id && o.part === (part === "driver" ? "driver" : "material"));
   }
-  if (payModeOf(draft) === "total") return bulkItems(draft);
   const codes = new Set(raw.split(",").map((c) => c.trim()).filter(Boolean));
   return items.filter((o) => codes.has(o.code));
 }
 
 /** What the bulk payment can cover in all: its payee's total owed. */
 export function bulkOwed(draft: Record<string, string | number>): { name: string; owed: number; items: number } {
-  const items = bulkItems(draft);
-  const code = pickedPayee(draft);
-  const name = code === PAYEE_ALL ? "ሁሉም (everyone)" : payees(draft).find((p) => p.code === code)?.name ?? "—";
+  const items = chosenOwedList(draft);
+  const names = [...new Set(items.map((o) => o.who))];
+  const name = names.length <= 2 ? names.join(" · ") || "—" : `${names.slice(0, 2).join(" · ")} +${names.length - 2}`;
   return { name, owed: round2(items.reduce((a, o) => a + o.left, 0)), items: items.length };
 }
 

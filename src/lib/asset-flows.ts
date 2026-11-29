@@ -68,11 +68,8 @@ import { chosenCustomerName, chosenInvoice, customerChoices, invoiceChoices, inv
 import {
   MAX_EACH_AMOUNTS,
   OWED_STEP,
-  PAYEE_STEP,
   PAY_MODE_STEP,
   bulkOwed,
-  payeeChoices,
-  payees,
   PART_LABEL,
   chosenOwedList,
   draftAllocation,
@@ -870,6 +867,44 @@ export function ledgerUnitOf(key: string): "pcs" | "t" | null {
  * arrived per kind, without depending on how somebody worded a line here. This
  * voucher is the purchase record — what was bought, from whom, for how much.
  */
+/* ── A voucher line that is not on the store list: which group it joins ── */
+
+/** Draft key of the store group picked for voucher line `n` when it is a new item. */
+export const newGroupStep = (n: number) => `newGrp:${n}`;
+
+/**
+ * Owner, 29 Nov 2026: a line the name matcher does not find becomes a new
+ * store item, filed under the department group the person picks — the same
+ * groups the store list and the store count use.
+ */
+function newGroupSteps(): AssetStep[] {
+  const blockIcon = new Map(STORE_BLOCKS.map((b) => [b.key, b.icon]));
+  return Array.from({ length: MAX_GRV_LINES }, (_, i): AssetStep => ({
+    id: newGroupStep(i + 1),
+    label: `Item ${i + 1} group (new item)`,
+    prompt: `🆕 ዕቃ ${i + 1} በመጋዘን ዝርዝሩ ላይ የለም — አዲስ ዕቃ ይሆናል። በየትኛው ክፍል ይመዝገብ?`,
+    promptFrom: (d) => {
+      const l = grvLines(d)[i];
+      return `🆕 ዕቃ ${i + 1} «<b>${esc(l?.name || "")}</b>» በመጋዘን ዝርዝሩ ላይ የለም — አዲስ ዕቃ ይሆናል። በየትኛው ክፍል ይመዝገብ?`;
+    },
+    type: "choice",
+    columns: 2,
+    choices: STORE_GROUPS.map((g) => ({ label: `${blockIcon.get(g.block) ?? ""} ${g.label}`.trim(), value: g.key })),
+    when: (d) => {
+      const l = grvLines(d)[i];
+      return !!l && !l.match && d[GRV_MATCH_STEP] === GRV_MATCH_OK;
+    },
+  }));
+}
+
+/** The lines with each new item's picked group applied. */
+export function linesWithGroups(d: Record<string, string | number>) {
+  return grvLines(d).map((l, i) => {
+    const g = String(d[newGroupStep(i + 1)] || "");
+    return !l.match && STORE_GROUPS.some((x) => x.key === g) ? { ...l, group: g } : l;
+  });
+}
+
 const GRV_STEPS: AssetStep[] = [
   { id: "date", prompt: "📅 ዕቃው የገባበትን ቀን ይምረጡ።", type: "date" },
   { id: "grvNo", prompt: "🔢 የቫውቸሩን ቁጥር (No.) ይፃፉ — ለምሳሌ 5516።", type: "text", skippable: true },
@@ -904,6 +939,7 @@ const GRV_STEPS: AssetStep[] = [
     // Only once the lines exist; a draft from before the change keeps its own items.
     when: (d) => hasGrvLines(d),
   },
+  ...newGroupSteps(),
   {
     id: "currency",
     prompt: "💱 በየትኛው ገንዘብ ተከፍሏል?",
@@ -996,6 +1032,7 @@ const STORE_ISSUE_STEPS: AssetStep[] = [
       return !!line && !line.machine;
     },
   })),
+  ...newGroupSteps(),
   { id: "approvedBy", prompt: "🧑 ያፀደቀው (Approved by) ማን ነው?", type: "text", skippable: true },
   { id: "receivedBy", prompt: "🧑 የተረከበው (Received by) ማን ነው?", type: "text", skippable: true },
   // No photo step, and none of the fields the pad has that nobody fills in.
@@ -1308,28 +1345,37 @@ const RM_CREDIT_PURCHASE_STEPS: AssetStep[] = [
  */
 const RM_CREDIT_PAYMENT_STEPS: AssetStep[] = [
   { id: "date", prompt: "📅 የተከፈለበትን ቀን ይምረጡ።", type: "date" },
+  /* The unpaid loads first: tick the ones this payment covers (owner, 29 Nov 2026). */
+  {
+    id: OWED_STEP,
+    label: "Loads paid",
+    prompt:
+      `📋 ያልተከፈሉ ጭነቶች — የተከፈሉትን ይንኩ (አንድ ወይም ብዙ፣ እስከ ${MAX_EACH_AMOUNTS})፣ ከዚያ ✅ ጨርሻለሁ ይጫኑ።\n` +
+      "<i>(ቀን · ለማን · ታርጋ · ዓይነት · ቀሪ ብር)</i>",
+    type: "multichoice",
+    columns: 1,
+    choicesFrom: owedChoices,
+    maxTicks: MAX_EACH_AMOUNTS,
+  },
+  /* Several ticked: one total (oldest first) or an amount for each. */
   {
     id: PAY_MODE_STEP,
     label: "How it is paid",
-    prompt:
-      "💰 ክፍያው እንዴት ነው?\n" +
-      "<i>📋 በየደረሰኙ — ጭነቶቹን መርጠው ለእያንዳንዱ ብር ያስገባሉ።\n" +
-      "💰 በጅምላ — ጠቅላላውን ብር ብቻ ያስገባሉ፤ ሲስተሙ ከቀደመው ጭነት ጀምሮ ይከፍላል፣ የተረፈው ለቀጣዩ ከፊል ክፍያ ይሆናል።</i>",
+    promptFrom: (d) => {
+      const b = bulkOwed(d);
+      return (
+        `💰 ${b.items} ጭነት ተመርጠዋል (ዕዳ ${money(b.owed)} ብር)። ክፍያው እንዴት ነው?\n` +
+        "<i>💰 በጅምላ — አንድ ጠቅላላ ብር፤ ከቀደመው ጭነት ጀምሮ ይከፈላል፣ የተረፈው ለቀጣዩ ከፊል ክፍያ ይሆናል።\n" +
+        "📋 በየጭነቱ — ለእያንዳንዱ ጭነት ብር ያስገባሉ።</i>"
+      );
+    },
+    prompt: "💰 ክፍያው እንዴት ነው?",
     type: "choice",
     choices: [
-      { label: "💰 በጅምላ (Bulk: one total, oldest first)", value: "total" },
-      { label: "📋 በየደረሰኙ (Per invoice: pick loads)", value: "each" },
+      { label: "💰 በጅምላ (One total, oldest first)", value: "total" },
+      { label: "📋 በየጭነቱ (Amount for each)", value: "each" },
     ],
-  },
-
-  /* 💰 Bulk: who, then how much. */
-  {
-    id: PAYEE_STEP,
-    label: "Paid to",
-    prompt: "👤 ለማን ነው የተከፈለው? <i>(ስም · ያልተከፈሉ ጭነቶች · ዕዳ)</i>",
-    type: "choice",
-    choicesFrom: payeeChoices,
-    when: (d) => payModeOf(d) === "total" && payees(d).length > 1,
+    when: (d) => chosenOwedList(d).length > 1,
   },
   {
     id: "amount",
@@ -1339,24 +1385,11 @@ const RM_CREDIT_PAYMENT_STEPS: AssetStep[] = [
       const b = bulkOwed(d);
       return (
         `💰 ለ <b>${esc(b.name)}</b> በጠቅላላ ስንት ብር ተከፈለ?\n` +
-        `<i>ዕዳ: ${b.items} ጭነት · ${money(b.owed)} ብር። ሲስተሙ ከቀደመው ጭነት ጀምሮ ሙሉ በሙሉ ይከፍላል፤ የተረፈው ለቀጣዩ ከፊል ክፍያ ይሆናል።</i>`
+        `<i>${b.items} ጭነት · ዕዳ ${money(b.owed)} ብር። ከቀደመው ጭነት ጀምሮ ሙሉ በሙሉ ይከፈላል፤ የተረፈው ለቀጣዩ ከፊል ክፍያ ይሆናል።</i>`
       );
     },
     type: "number",
     when: (d) => payModeOf(d) === "total",
-  },
-
-  /* 📋 Per invoice: tick, then an amount for each. */
-  {
-    id: OWED_STEP,
-    label: "Loads paid",
-    prompt:
-      `📋 ያልተከፈሉ — የተከፈሉትን ይንኩ (እስከ ${MAX_EACH_AMOUNTS})፣ ከዚያ ✅ ጨርሻለሁ ይጫኑ።\n` +
-      "<i>(ቀን · ለማን · ታርጋ · ዓይነት · ቀሪ ብር)</i>",
-    type: "multichoice",
-    choicesFrom: owedChoices,
-    maxTicks: MAX_EACH_AMOUNTS,
-    when: (d) => payModeOf(d) === "each",
   },
   ...Array.from({ length: MAX_EACH_AMOUNTS }, (_, k): AssetStep => ({
     id: eachAmountStep(k + 1),
@@ -1806,7 +1839,7 @@ const SALES_INVOICE_STEPS: AssetStep[] = [
   ...DELIVERY_PRODUCTS.map<AssetStep>((code) => ({
     id: salesProductKey(code),
     label: productLabel(code),
-    prompt: `⚖️ የ<b>${productLabel(code)}</b> የተሸጠ ብዛት በቶን ይፃፉ። ከሌለ 0 ይፃፉ።`,
+    prompt: `⚖️ የ<b>${productLabel(code)}</b> የተሸጠ ብዛት በቶን ይፃፉ። ካልተሸጠ "-" ይላኩ (0 ይሆናል)።`,
     type: "number",
   })),
   {
@@ -2720,7 +2753,7 @@ export function assetPreview(state: AssetFlowState): string {
     });
     const mode = bulk
       ? `💰 በጅምላ — ለ <b>${esc(bulkOwed(d).name)}</b>፣ ከቀደመው ጭነት ጀምሮ (bulk, oldest first)`
-      : "📋 በየደረሰኙ (per invoice)";
+      : "📋 በየጭነቱ (per load)";
     const full = rows.filter((r) => r.amount > 0 && r.leftAfter <= 1).length;
     const part = rows.filter((r) => r.amount > 0 && r.leftAfter > 1).length;
     const stillOwed = all.reduce((a, r) => a + Math.max(0, r.leftAfter), 0);
@@ -3543,7 +3576,7 @@ export async function saveAssetReport(
       // SIV such an item starts below zero — issued before it was ever counted
       // or received — which the inventory shows rather than hides.
       if (hasGrvLines(work)) {
-        const lines = grvLines(work);
+        const lines = linesWithGroups(work);
         const fresh = lines.filter((l) => !l.match);
         if (fresh.length > 0) {
           const created = await createCustomItems(
