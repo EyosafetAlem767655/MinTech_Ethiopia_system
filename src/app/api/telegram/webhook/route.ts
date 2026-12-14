@@ -106,7 +106,7 @@ import {
   approveSale,
   pendingList,
   pendingSales,
-  recentSalesBy,
+  recentSales,
   recentSalesNote,
   cardKeyboard,
   dayList,
@@ -1568,10 +1568,10 @@ async function startAssetFlow(
   await sendMessage(chatId, `<b>${cap.button}</b>\n\n${cap.question}`, {
     reply_markup: CHANGE_CANCEL_KEYBOARD,
   });
-  // A sales reporter first sees their own latest sales, by SALE date, so they
-  // know which day they filed up to (owner, 14 Dec 2026).
-  if (kind === "sales_invoice" && session.auth?.fullName) {
-    const recent = await recentSalesBy(String(session.auth.fullName), 8).catch(() => []);
+  // A sales reporter first sees the company's latest sales (every reporter),
+  // by SALE date, so they know which days are already filed (owner, 14 Dec 2026).
+  if (kind === "sales_invoice") {
+    const recent = await recentSales(8).catch(() => []);
     await sendMessage(chatId, recentSalesNote(recent)).catch(() => {});
   }
   await askAssetStep(chatId, state);

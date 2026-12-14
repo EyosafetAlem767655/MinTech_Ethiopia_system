@@ -102,11 +102,14 @@ export async function pendingSales(days = 30): Promise<ReviewSale[]> {
   return rows.map((x) => fromRow(x.r));
 }
 
-/** A reporter's own latest sales, by SALE date — so they can see where they left off. */
-export async function recentSalesBy(name: string, limit = 8): Promise<ReviewSale[]> {
+/**
+ * The latest sales of the COMPANY, by SALE date, whoever filed them — so a
+ * reporter sees which days are already in (owner, 14 Dec 2026: a reporter's
+ * own list hid the 11 Dec sales another reporter had filed).
+ */
+export async function recentSales(limit = 8): Promise<ReviewSale[]> {
   const rows = await sql<{ r: Record<string, unknown> }[]>`
     select to_jsonb(i) as r from sales_invoices i
-     where lower(trim(i.reported_by)) = lower(trim(${name}))
      order by i.date desc, i.created_at desc
      limit ${limit}
   `.catch(() => []);
@@ -123,11 +126,13 @@ export function dayText(day: string): string {
 export function recentSalesNote(list: ReviewSale[]): string {
   if (list.length === 0) return "🧾 <b>እስካሁን የተመዘገበ ሽያጭ የለም።</b> · No sales filed yet.";
   const lines = list.map(
-    (s) => `• ${dayText(s.day)} · ${esc(s.receiptNo ? `№ ${s.receiptNo}` : "№ —")} · ${esc(s.customer || "—")} · ${money(s.cash + s.credit)}`
+    (s) =>
+      `• ${dayText(s.day)} · ${esc(s.receiptNo ? `№ ${s.receiptNo}` : "№ —")} · ${esc(s.customer || "—")} · ${money(s.cash + s.credit)}` +
+      (s.reportedBy ? ` · <i>${esc(s.reportedBy)}</i>` : "")
   );
   return (
     `🧾 <b>የመጨረሻው የሽያጭ ቀን: ${dayText(list[0].day)}</b> · Last sale date\n` +
-    `<i>ያስገቧቸው የቅርብ ሽያጮች (በሽያጭ ቀን)፦</i>\n${lines.join("\n")}`
+    `<i>የቅርብ ሽያጮች፣ በሁሉም ሪፖርተሮች (በሽያጭ ቀን) · Latest sales, all reporters:</i>\n${lines.join("\n")}`
   );
 }
 

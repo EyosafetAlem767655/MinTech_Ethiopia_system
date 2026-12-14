@@ -25,15 +25,22 @@ import { setHoursCells } from "@/lib/downtime-sheet";
 import { logActivity } from "@/lib/bot-auth";
 import { logError } from "@/lib/errors";
 import { saveFailureMessage } from "@/lib/save-failure";
-import { recentSalesBy } from "@/lib/sales-review";
+import { recentSales } from "@/lib/sales-review";
 import { SALES_KEYS, normaliseReceiptNo } from "@/lib/sales-invoice";
 import { duplicateReceiptMessage, saleWithReceipt } from "@/lib/sales-receipt";
 
-/** A sales reporter's latest sales, by sale date, for the card above the form. */
-async function recentFor(user: SubmitorUser, kind: AssetFlowKind) {
+/** The company's latest sales (every reporter), by sale date, for the card above the form. */
+async function recentFor(_user: SubmitorUser, kind: AssetFlowKind) {
   if (kind !== "sales_invoice") return undefined;
-  const list = await recentSalesBy(user.fullName, 8).catch(() => []);
-  return list.map((s) => ({ day: s.day, receiptNo: s.receiptNo, customer: s.customer, total: s.cash + s.credit, submittedAt: s.submittedAt }));
+  const list = await recentSales(8).catch(() => []);
+  return list.map((s) => ({
+    day: s.day,
+    receiptNo: s.receiptNo,
+    customer: s.customer,
+    total: s.cash + s.credit,
+    submittedAt: s.submittedAt,
+    reportedBy: s.reportedBy,
+  }));
 }
 
 export const dynamic = "force-dynamic";

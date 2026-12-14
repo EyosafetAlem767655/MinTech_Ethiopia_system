@@ -23,12 +23,12 @@ export async function GET(req: NextRequest) {
     flow: ASSET_FLOW_BY_CAP[c.key] ?? null,
   }));
 
-  // A sales reporter's last SALE date, shown on the Sales tile.
+  // The company's last SALE date (any reporter), shown on the Sales tile.
   let lastSale: string | null = null;
   if (caps.some((c) => c.key === "sales_report")) {
     const [row] = await sql<{ day: string | null }[]>`
       select to_char(max((date at time zone 'Africa/Addis_Ababa')::date), 'YYYY-MM-DD') as day
-        from sales_invoices where lower(trim(reported_by)) = lower(trim(${user.fullName}))
+        from sales_invoices
     `.catch(() => []);
     lastSale = row?.day ?? null;
   }

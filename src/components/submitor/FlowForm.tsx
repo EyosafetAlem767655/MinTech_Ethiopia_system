@@ -52,7 +52,7 @@ interface Described {
   note?: string;
   check?: { checked: boolean; plausible: boolean; confidence: number; observations: string };
   refused?: string;
-  recent?: { day: string; receiptNo: string | null; customer: string; total: number; submittedAt: string | null }[];
+  recent?: { day: string; receiptNo: string | null; customer: string; total: number; submittedAt: string | null; reportedBy?: string }[];
 }
 
 export default function FlowForm({
@@ -262,7 +262,7 @@ export default function FlowForm({
 
       {recent && (
         <div className="card border-clay-200 bg-clay-50/40 p-4">
-          <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400">ያስገቧቸው የቅርብ ሽያጮች · Your recent sales (by sale date)</p>
+          <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400">የቅርብ ሽያጮች · Latest sales, all reporters (by sale date)</p>
           {recent.length === 0 ? (
             <p className="mt-1 text-sm text-stone-600">እስካሁን የተመዘገበ ሽያጭ የለም · No sales filed yet</p>
           ) : (
@@ -271,7 +271,7 @@ export default function FlowForm({
               <ul className="mt-2 space-y-1 text-xs text-stone-700">
                 {recent.map((s, i) => (
                   <li key={i} className="flex flex-wrap justify-between gap-x-3">
-                    <span>📅 {fmtDay(s.day)} · № {s.receiptNo || "—"} · {s.customer}</span>
+                    <span>📅 {fmtDay(s.day)} · № {s.receiptNo || "—"} · {s.customer}{s.reportedBy ? ` · ${s.reportedBy}` : ""}</span>
                     <span className="tabular-nums text-stone-500">
                       {Math.round(s.total).toLocaleString("en-US")} ETB
                       {s.submittedAt ? ` · filed ${new Date(s.submittedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : ""}
