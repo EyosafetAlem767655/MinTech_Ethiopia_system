@@ -30,6 +30,10 @@ interface Row {
   bank: string | null;
   banks: { bank: string; amount: number }[];
   reportedBy: string;
+  /** The receipt / invoice number (delivery_no). */
+  deliveryNo?: string | null;
+  /** When it was filed — never the sale's own day. */
+  createdAt?: string;
   products: Record<string, number>;
   /** Set by the 📋 Sales data manager (0047). */
   reviewStatus?: "approved" | "edited" | null;
@@ -55,6 +59,11 @@ interface Filters {
 const NO_FILTERS: Filters = { tin: "", name: "", bank: "", from: "", to: "", pay: "", brand: "", noTin: false };
 
 const fmtDate = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" });
+const fmtStamp = (d?: string) =>
+  d ? new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+/** The sale's own day, YYYY-MM-DD in EAT, whatever shape the stored label has. */
+const saleDay = (r: Row) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(r.dateLabel || "") ? r.dateLabel : new Date(new Date(r.date).getTime() + 3 * 3_600_000).toISOString().slice(0, 10);
 const num = (n?: number | null) => (n ? (Math.round(n * 100) / 100).toLocaleString() : "");
 const short = (v: number) => (v >= 1_000_000 ? `${(v / 1_000_000).toFixed(2)}M` : v >= 1000 ? `${Math.round(v / 1000)}k` : String(Math.round(v)));
 
@@ -95,7 +104,7 @@ function applyFilters(rows: Row[], f: Filters): Row[] {
   const name = f.name.trim().toLowerCase();
   const tin = f.tin.replace(/\D/g, "");
   return rows.filter((r) => {
-    const day = r.dateLabel || r.date.slice(0, 10);
+    const day = saleDay(r);
     if (f.from && day < f.from) return false;
     if (f.to && day > f.to) return false;
     if (tin && !(r.tin || "").includes(tin)) return false;
@@ -122,7 +131,14 @@ export default function SalesInvoicesPanel() {
   }, []);
   useEffect(load, [load]);
 
-  const shown = useMemo(() => applyFilters(rows ?? [], filters), [rows, filters]);
+  // Newest SALE first, then the latest filed (owner, 14 Dec 2026).
+  const shown = useMemo(
+    () =>
+      applyFilters(rows ?? [], filters).sort(
+        (a, b) => saleDay(b).localeCompare(saleDay(a)) || String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+      ),
+    [rows, filters]
+  );
   const banks = useMemo(() => [...new Set((rows ?? []).flatMap(bankNames))].sort(), [rows]);
 
   if (!rows) return <div className="card h-40 animate-pulse bg-clay-50" />;
@@ -191,7 +207,8 @@ export default function SalesInvoicesPanel() {
           <table className="w-full min-w-[1200px] text-right text-xs">
             <thead className="bg-clay-50/70 text-[10px] uppercase tracking-wide text-stone-500">
               <tr>
-                <th className="p-2 text-left font-bold">Date</th>
+                <th className="p-2 text-left font-bold">Sale date</th>
+                <th className="p-2 text-left font-bold">Receipt No</th>
                 <th className="p-2 text-left font-bold">Deliver to</th>
                 <th className="p-2 text-left font-bold">TIN</th>
                 <th className="p-2 font-bold" title="The invoice less the 3% WHT, where the buyer withholds">Cash (net)</th>
@@ -202,12 +219,14 @@ export default function SalesInvoicesPanel() {
                   <th key={c} className="p-2 font-bold">{productLabel(c)}</th>
                 ))}
                 <th className="p-2 text-left font-bold">Bank</th>
+                <th className="p-2 text-left font-bold" title="When it was filed — not the sale's own day">Submitted</th>
               </tr>
             </thead>
             <tbody>
               {shown.map((r) => (
                 <tr key={r._id} className="border-t border-clay-50">
-                  <td className="p-2 text-left font-semibold text-stone-800">{fmtDate(r.date)}</td>
+                  <td className="p-2 text-left font-semibold text-stone-800">{fmtDate(`${saleDay(r)}T12:00:00Z`)}</td>
+                  <td className="p-2 text-left tabular-nums text-stone-600">{r.deliveryNo || <span className="text-stone-300">—</span>}</td>
                   <td className="p-2 text-left text-stone-700">
                     {r.customer}
                     {r.reviewStatus && (
@@ -230,12 +249,13 @@ export default function SalesInvoicesPanel() {
                   <td className="p-2 text-left text-stone-700">
                     <BankCell r={r} />
                   </td>
+                  <td className="whitespace-nowrap p-2 text-left text-stone-400">{fmtStamp(r.createdAt)}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-clay-200 bg-clay-50/40 font-bold">
-                <td className="p-2 text-left" colSpan={3}>
+                <td className="p-2 text-left" colSpan={4}>
                   Total · {shown.length}
                   {active && <span className="font-normal text-stone-400"> of {rows.length}</span>}
                 </td>
@@ -248,6 +268,7 @@ export default function SalesInvoicesPanel() {
                     {num(sum((r) => Number(r.products?.[c])))}
                   </td>
                 ))}
+                <td className="p-2" />
                 <td className="p-2" />
               </tr>
             </tfoot>
@@ -337,7 +358,7 @@ function EditorRow({ row, onSaved }: { row: Row; onSaved: () => void }) {
 
   return (
     <div className="grid grid-cols-[70px_1fr] items-center gap-2 rounded-xl border border-clay-50 p-2 text-xs sm:grid-cols-[80px_1fr_150px_110px_auto]">
-      <span className="text-stone-500">{fmtDate(row.date)}</span>
+      <span className="text-stone-500">{fmtDate(`${saleDay(row)}T12:00:00Z`)}</span>
       <input className="input" value={customer} onChange={(e) => setCustomer(e.target.value)} aria-label="Customer name" />
       <input
         className={`input tabular-nums ${tinOk ? "" : "border-red-400"}`}

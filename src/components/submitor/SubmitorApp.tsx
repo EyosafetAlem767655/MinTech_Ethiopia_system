@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useInstall } from "@/components/InstallPrompt";
-import { api, requestsInFlight, setActivityToucher, setLoggedOutHandler } from "@/components/submitor/api";
+import { api, fmtDay, requestsInFlight, setActivityToucher, setLoggedOutHandler } from "@/components/submitor/api";
 import FlowForm from "@/components/submitor/FlowForm";
 import CaptureForm from "@/components/submitor/CaptureForm";
 import IngestChat from "@/components/submitor/IngestChat";
@@ -36,6 +36,7 @@ export interface Me {
   hrKinds: { key: string; button: string; en: string; question: string }[];
   draft: { kind: string; title: string; updatedAt: string } | null;
   today: { title: string; at: string }[];
+  lastSale?: string | null;
 }
 
 type Screen =
@@ -427,6 +428,11 @@ function Home({ me, onOpen, onResume, onDiscard }: { me: Me; onOpen: (c: Cap) =>
               >
                 <span className="text-sm font-bold leading-snug text-stone-900">{c.button}</span>
                 <span className="mt-2 text-[11px] text-stone-500">{c.en.replace(/^\S+\s/, "")}</span>
+                {c.key === "sales_report" && (
+                  <span className="mt-1 text-[11px] font-bold text-clay-700">
+                    {me.lastSale ? `የመጨረሻ ሽያጭ · Last sale: ${fmtDay(me.lastSale)}` : "እስካሁን ሽያጭ የለም · No sales yet"}
+                  </span>
+                )}
               </button>
             ))}
           </div>

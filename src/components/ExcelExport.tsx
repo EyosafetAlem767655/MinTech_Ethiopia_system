@@ -24,8 +24,15 @@ function quick(kind: "today" | "week" | "month" | "lastMonth"): { from: string; 
 /**
  * ⬇ Excel: the section's records for the days picked, as a spreadsheet.
  *
- * Opens on the range the section is showing (`range`), or this month. The
- * download is a plain link, so it works the same on a phone.
+ * Opens on the range the section is showing (`range`), or this month.
+ *
+ * The file is fetched and saved from here, never by following a link: in the
+ * installed app on a phone, following the link left the app for a download
+ * window that then closed itself ("it closes by itself", 14 Dec 2026), and a
+ * server error replaced the page with raw text. Now the page stays, a slow
+ * export says it is preparing, and an error is shown in the box. On a phone
+ * the box is a sheet fixed to the bottom of the screen, so the date pickers
+ * cannot push it away.
  */
 export default function ExcelExport({
   dataset,
@@ -39,6 +46,8 @@ export default function ExcelExport({
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const start = () => {
     if (open) return setOpen(false);
@@ -57,6 +66,42 @@ export default function ExcelExport({
   const valid = Boolean(from && to && from <= to);
   const href = `/api/export/xlsx?dataset=${dataset}&from=${from}&to=${to}`;
 
+  const download = async () => {
+    if (!valid || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(href, { cache: "no-store", credentials: "same-origin" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `The export failed (HTTP ${res.status}).`);
+      }
+      const blob = await res.blob();
+      const name =
+        /filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] ||
+        `mintech-${dataset}-${from}_to_${to}.xlsx`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setOpen(false);
+    } catch (e) {
+      setError(
+        typeof navigator !== "undefined" && !navigator.onLine
+          ? "No internet connection."
+          : e instanceof Error
+            ? e.message
+            : String(e)
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className={`relative inline-block ${className}`}>
       <button
@@ -68,7 +113,7 @@ export default function ExcelExport({
         ⬇ Excel
       </button>
       {open && (
-        <div className="absolute right-0 z-30 mt-1 w-[17rem] max-w-[calc(100vw-2rem)] rounded-xl border border-clay-100 bg-white p-3 text-left shadow-lg">
+        <div className="fixed inset-x-0 bottom-0 z-[70] rounded-t-2xl border border-clay-100 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-left shadow-[0_-8px_30px_rgba(62,22,13,0.18)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:mt-1 sm:w-[17rem] sm:rounded-xl sm:p-3 sm:shadow-lg">
           <p className="text-xs font-bold text-stone-800">{EXPORT_DATASETS[dataset]} to Excel</p>
           <div className="mt-2 flex flex-wrap gap-1">
             {([
@@ -112,21 +157,19 @@ export default function ExcelExport({
             </label>
           </div>
           {!valid && from && to && <p className="mt-1 text-[11px] text-red-700">From must be on or before To.</p>}
+          {error && <p className="mt-2 rounded-lg bg-red-50 p-2 text-[11px] text-red-700">{error}</p>}
           <div className="mt-3 flex items-center justify-between gap-2">
             <button onClick={() => setOpen(false)} className="text-xs font-bold text-stone-400">
               Close
             </button>
-            <a
-              href={valid ? href : undefined}
-              aria-disabled={!valid}
-              onClick={(e) => {
-                if (!valid) e.preventDefault();
-                else setTimeout(() => setOpen(false), 300);
-              }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold text-white ${valid ? "bg-green-700" : "pointer-events-none bg-stone-300"}`}
+            <button
+              type="button"
+              onClick={download}
+              disabled={!valid || busy}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold text-white ${valid && !busy ? "bg-green-700" : "bg-stone-300"}`}
             >
-              Download .xlsx
-            </a>
+              {busy ? "⏳ Preparing…" : "Download .xlsx"}
+            </button>
           </div>
         </div>
       )}

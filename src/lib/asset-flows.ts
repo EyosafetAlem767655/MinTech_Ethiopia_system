@@ -39,6 +39,7 @@ import {
   needsBankAmounts,
   salesTin,
   normaliseTin,
+  normaliseReceiptNo,
   salesProductKey,
   salesQty,
   salesTemplate,
@@ -63,6 +64,7 @@ import {
 } from "@/lib/grv-lines";
 import { NO_MACHINE, decodeMachines } from "@/lib/machines";
 import { createCustomItems } from "@/lib/store-custom";
+import { duplicateReceiptMessage, saleWithReceipt } from "@/lib/sales-receipt";
 import { eatDateLabel } from "@/lib/dates";
 import { chosenCustomerName, chosenInvoice, customerChoices, invoiceChoices, invoicesFor } from "@/lib/credit-bot";
 import {
@@ -1806,7 +1808,16 @@ function whtPendingFor(d: Record<string, string | number>): string | null {
 }
 
 const SALES_INVOICE_STEPS: AssetStep[] = [
-  { id: "date", prompt: "📅 የሽያጩን ቀን ይምረጡ።", type: "date" },
+  // The day the SALE happened — not the day it is filed (owner, 14 Dec 2026).
+  { id: "date", label: "Sale date", prompt: "📅 ሽያጩ የተፈጸመበትን ቀን ይምረጡ (የሚያስገቡበት ቀን ሳይሆን)።", type: "date" },
+  // Asked on every sale; the same number filed twice is refused at save.
+  {
+    id: SALES_KEYS.deliveryNo,
+    label: "Receipt / invoice No.",
+    prompt: "🧾 የደረሰኝ / ኢንቮይስ ቁጥር (FS No.) ይፃፉ።",
+    type: "text",
+    validate: normaliseReceiptNo,
+  },
   {
     id: "paste",
     prompt:
@@ -2448,7 +2459,8 @@ export function assetPreview(state: AssetFlowState): string {
 
     return (
       head +
-      `📅 Date: ${esc(d.date)}\n` +
+      `📅 Sale date: <b>${esc(d.date)}</b>\n` +
+      `🧾 Receipt No: <b>${esc(d[SALES_KEYS.deliveryNo]) || "—"}</b>\n` +
       `👤 Deliver to: <b>${esc(d[SALES_KEYS.customer]) || "—"}</b>${mark(SALES_KEYS.customer)}\n` +
       `💵 Invoice in cash: ${money(cash)} ETB${mark(SALES_KEYS.invoiceCash)}\n` +
       `🧾 Invoice in credit: ${money(credit)} ETB${mark(SALES_KEYS.invoiceCredit)}\n` +
@@ -3371,6 +3383,11 @@ export async function saveAssetReport(
     // and a receipt that resolves on the dashboard reads as a receipt filed on
     // the dashboard (the objection behind migration 0026).
     const customer = String(d[SALES_KEYS.customer] || "").trim();
+    // Every sale has its receipt number, and one already filed is refused.
+    const receipt = normaliseReceiptNo(String(d[SALES_KEYS.deliveryNo] || ""));
+    if (!receipt.ok) throw new Error(receipt.error);
+    const clash = await saleWithReceipt(receipt.value);
+    if (clash) throw new Error(duplicateReceiptMessage(receipt.value, clash));
     const tin = salesTin(d);
     const typedCash = Number(d[SALES_KEYS.invoiceCash]) || 0;
     const typedCredit = Number(d[SALES_KEYS.invoiceCredit]) || 0;
@@ -3397,7 +3414,8 @@ export async function saveAssetReport(
       "sales_invoices",
       {
         date,
-        date_label: opsDateLabel(date),
+        // YYYY-MM-DD, as the table and every reader of it expect (0027).
+        date_label: eatDateLabel(date),
         customer,
         invoice_cash: hasWhtColumns ? w.netCash : typedCash,
         invoice_credit: hasWhtColumns ? w.netCredit : typedCredit,
@@ -3413,8 +3431,8 @@ export async function saveAssetReport(
             }
           : {}),
         qty: salesQty(d),
-        // No longer asked; a draft from before the change may still carry one.
-        delivery_no: String(d[SALES_KEYS.deliveryNo] || "").trim() || null,
+        // The receipt / invoice number (asked on every sale since 14 Dec 2026).
+        delivery_no: receipt.value,
         products: sql.json(jsonMap(d, SALES_PRODUCT_PREFIX, DELIVERY_PRODUCTS)),
         bank: banks.length ? banks.map((b) => b.bank).join(" + ") : null,
         banks: sql.json(banks),

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, focusNextOnEnter, newId, thisMonthEat, todayEat, uploadFile } from "@/components/submitor/api";
+import { api, ApiError, fmtDay, focusNextOnEnter, newId, thisMonthEat, todayEat, uploadFile } from "@/components/submitor/api";
 import type { Cap } from "@/components/submitor/SubmitorApp";
 import TableField from "@/components/submitor/TableField";
 import ItemPicker, { type Line } from "@/components/submitor/ItemPicker";
@@ -52,6 +52,7 @@ interface Described {
   note?: string;
   check?: { checked: boolean; plausible: boolean; confidence: number; observations: string };
   refused?: string;
+  recent?: { day: string; receiptNo: string | null; customer: string; total: number; submittedAt: string | null }[];
 }
 
 export default function FlowForm({
@@ -79,6 +80,7 @@ export default function FlowForm({
   const [preview, setPreview] = useState<string | null>(null);
   const [submissionId, setSubmissionId] = useState("");
   const [check, setCheck] = useState<Described["check"] | null>(null);
+  const [recent, setRecent] = useState<Described["recent"]>(undefined);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const inputRef = useRef<Input | null>(null);
   const seq = useRef(0);
@@ -124,10 +126,12 @@ export default function FlowForm({
           return;
         }
         apply(r, true);
+        setRecent(r.recent);
         // Dates default to today, months to this month, as the bot's calendar opens.
         const fill: Record<string, string> = {};
         for (const f of r.fields || []) {
-          if (f.type === "date" && !r.input.answers?.[f.id]) fill[f.id] = todayEat();
+          // The sale's own day is always picked (owner, 14 Dec 2026): never the filing day by default.
+          if (f.type === "date" && !r.input.answers?.[f.id] && r.kind !== "sales_invoice") fill[f.id] = todayEat();
           if (f.type === "month" && !r.input.answers?.[f.id]) fill[f.id] = thisMonthEat();
         }
         if (Object.keys(fill).length && inputRef.current) {
@@ -255,6 +259,30 @@ export default function FlowForm({
         <h1 className="font-display text-lg font-bold text-stone-900">{title}</h1>
         <span className="text-[10px] font-bold uppercase tracking-widest text-green-700">● ተቀምጧል · autosaved</span>
       </div>
+
+      {recent && (
+        <div className="card border-clay-200 bg-clay-50/40 p-4">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400">ያስገቧቸው የቅርብ ሽያጮች · Your recent sales (by sale date)</p>
+          {recent.length === 0 ? (
+            <p className="mt-1 text-sm text-stone-600">እስካሁን የተመዘገበ ሽያጭ የለም · No sales filed yet</p>
+          ) : (
+            <>
+              <p className="mt-1 text-sm font-bold text-clay-900">የመጨረሻው የሽያጭ ቀን · Last sale date: {fmtDay(recent[0].day)}</p>
+              <ul className="mt-2 space-y-1 text-xs text-stone-700">
+                {recent.map((s, i) => (
+                  <li key={i} className="flex flex-wrap justify-between gap-x-3">
+                    <span>📅 {fmtDay(s.day)} · № {s.receiptNo || "—"} · {s.customer}</span>
+                    <span className="tabular-nums text-stone-500">
+                      {Math.round(s.total).toLocaleString("en-US")} ETB
+                      {s.submittedAt ? ` · filed ${new Date(s.submittedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
 
       {fields.map((f) => {
         const flagged = showMissing && (missing.includes(f.id) || !!f.error);

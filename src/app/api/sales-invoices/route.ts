@@ -6,7 +6,8 @@ import { customerKey, isTin } from "@/lib/sales-tin";
 export const dynamic = "force-dynamic";
 
 /**
- * GET — the sales sheet, one row per sale, newest first. `?from=&to=`
+ * GET — the sales sheet, one row per sale, newest SALE date first (then the
+ * latest filed). `?from=&to=`
  * (YYYY-MM-DD, inclusive) narrows it; otherwise the latest 3000.
  *
  * No photograph anywhere in this: a sale's receipts are read once by the bot
@@ -33,8 +34,9 @@ export async function GET(req: NextRequest) {
              to_jsonb(sales_invoices) ->> 'paid_by_cheque' as "paidByCheque"
         from sales_invoices
        where true
-         ${day.test(from) ? sql`and date_label >= ${from}` : sql``}
-         ${day.test(to) ? sql`and date_label <= ${to}` : sql``}
+         -- By the sale's own day in EAT (the label was once written d/m/yyyy).
+         ${day.test(from) ? sql`and (date at time zone 'Africa/Addis_Ababa')::date >= ${from}::date` : sql``}
+         ${day.test(to) ? sql`and (date at time zone 'Africa/Addis_Ababa')::date <= ${to}::date` : sql``}
        order by date desc, created_at desc
        limit 3000
     `);

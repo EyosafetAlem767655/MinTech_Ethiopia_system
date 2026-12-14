@@ -22,7 +22,11 @@ export const SALES_KEYS = {
   invoiceCredit: "invoiceCredit",
   /** The buyer's TIN — 10 digits, or "none" when the receipt has none. */
   tin: "tin",
-  /** Kept for drafts started before Deli was dropped; no step asks for it. */
+  /**
+   * The receipt / invoice number (FS No.), asked on every sale (owner, 14 Dec
+   * 2026). Stored in `delivery_no`, the column Deli used to fill — the Excel
+   * and Settings already call it "Receipt No".
+   */
   deliveryNo: "deliveryNo",
   /** One bank, or several comma-joined — the tick-list's answer. */
   bank: "bank",
@@ -102,10 +106,25 @@ export function normaliseTin(raw: string): { ok: true; value: string } | { ok: f
   return { ok: false, error: '⚠️ TIN 10 አሃዝ መሆን አለበት (ለምሳሌ 0012345678)። ከሌለ "-" ይላኩ።' };
 }
 
+/**
+ * A receipt / invoice number as stored: trimmed, inner spaces collapsed, at most
+ * 40 characters. Anything is allowed (FS 00123, INV-45/2026); it must not be empty.
+ */
+export function normaliseReceiptNo(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+  const v = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!v || /^(-+|none|n\/a|የለም)$/i.test(v)) return { ok: false, error: "⚠️ የደረሰኝ ቁጥር ያስፈልጋል። · The receipt / invoice number is required." };
+  if (v.length > 40) return { ok: false, error: "⚠️ የደረሰኝ ቁጥሩ በጣም ረጅም ነው (እስከ 40)። · Too long (40 characters max)." };
+  return { ok: true, value: v };
+}
+
+/** The same receipt number however it was spaced or cased: the duplicate check compares this. */
+export const receiptKey = (v: string) => String(v || "").toLowerCase().replace(/[\s\-_.\/]/g, "");
+
 /* ───────────────────────────── The template ──────────────────────────────── */
 
 // Sheet wording, deliberately: the person filling this in has the paper form in
 // front of them and copies its headings.
+const L_RECEIPT = "Receipt No";
 const L_CUSTOMER = "Deliver to";
 const L_CASH = "Invoice cash";
 const L_CREDIT = "Invoice credit";
@@ -131,6 +150,7 @@ const answered = (draft: Record<string, string | number>, key: string) => {
  */
 export function salesTemplate(draft: Record<string, string | number> = {}): string {
   const lines: string[] = [];
+  if (!answered(draft, SALES_KEYS.deliveryNo)) lines.push(`${L_RECEIPT}=`);
   if (!answered(draft, SALES_KEYS.customer)) lines.push(`${L_CUSTOMER}=`);
   if (!answered(draft, SALES_KEYS.invoiceCash)) lines.push(`${L_CASH}=`);
   if (!answered(draft, SALES_KEYS.invoiceCredit)) lines.push(`${L_CREDIT}=`);
@@ -166,6 +186,7 @@ export function salesEditBlock(draft: Record<string, string | number>): string {
   const tin = v(SALES_KEYS.tin);
   const banks = salesBanksTicked(draft).map((b) => bankName(draft, b));
   const lines: string[] = [
+    `${L_RECEIPT}=${v(SALES_KEYS.deliveryNo)}`,
     `${L_CUSTOMER}=${v(SALES_KEYS.customer)}`,
     `${L_CASH}=${v(SALES_KEYS.invoiceCash)}`,
     `${L_CREDIT}=${v(SALES_KEYS.invoiceCredit)}`,
@@ -183,6 +204,7 @@ export function salesEditBlock(draft: Record<string, string | number>): string {
 /** Which of the flow's fields are still unanswered — for the "N missing" note. */
 export function salesMissing(draft: Record<string, string | number>): string[] {
   const out: string[] = [];
+  if (!answered(draft, SALES_KEYS.deliveryNo)) out.push(L_RECEIPT);
   if (!answered(draft, SALES_KEYS.customer)) out.push(L_CUSTOMER);
   if (!answered(draft, SALES_KEYS.invoiceCash)) out.push(L_CASH);
   if (!answered(draft, SALES_KEYS.invoiceCredit)) out.push(L_CREDIT);
@@ -204,6 +226,7 @@ const norm = (s: string) => String(s || "").toLowerCase().replace(/[\s\-_.]/g, "
 const FIELD_LOOKUP: Map<string, string> = (() => {
   const m = new Map<string, string>();
   const add = (key: string, ...names: string[]) => names.forEach((n) => m.set(norm(n), key));
+  add(SALES_KEYS.deliveryNo, L_RECEIPT, "receipt", "receipt number", "invoice no", "invoice number", "fs no", "fs", "ደረሰኝ ቁጥር", "የደረሰኝ ቁጥር");
   add(SALES_KEYS.customer, L_CUSTOMER, "customer", "client", "deliverto", "ደንበኛ");
   add(SALES_KEYS.invoiceCash, L_CASH, "cash", "invoice in cash", "ጥሬ ገንዘብ");
   add(SALES_KEYS.invoiceCredit, L_CREDIT, "credit", "invoice in credit", "ብድር", "ዱቤ");
@@ -277,6 +300,13 @@ export function parseSalesPaste(text: string): ParsedSalesPaste {
     }
 
     if (!value) continue;
+
+    if (key === SALES_KEYS.deliveryNo) {
+      const r = normaliseReceiptNo(value);
+      if (r.ok) values[key] = r.value;
+      else invalid.push(line);
+      continue;
+    }
 
     if (key === SALES_KEYS.tin) {
       const tin = normaliseTin(value);

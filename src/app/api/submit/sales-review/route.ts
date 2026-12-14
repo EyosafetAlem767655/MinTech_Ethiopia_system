@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isResponse, requireSubmitor } from "@/lib/submitor-api";
 import { canUse } from "@/lib/submitor-auth";
-import { SALES_MANAGER_CAP, approveSale, invoiceToDraft, saleById, salesOfDay, saveEditedSale, yesterdayEat } from "@/lib/sales-review";
+import { SALES_MANAGER_CAP, approveSale, invoiceToDraft, pendingSales, saleById, salesOfDay, saveEditedSale, yesterdayEat } from "@/lib/sales-review";
 import { SALES_KEYS, salesProductKey } from "@/lib/sales-invoice";
 import { normaliseTin } from "@/lib/sales-invoice";
 import { DELIVERY_PRODUCTS, productLabel } from "@/lib/products";
@@ -18,6 +18,14 @@ export async function GET(req: NextRequest) {
   const user = await requireSubmitor(req);
   if (isResponse(user)) return user;
   if (!canUse(user, SALES_MANAGER_CAP)) return NextResponse.json({ error: "⛔ ፈቃድ የለዎትም። · Not allowed." }, { status: 403 });
+  // Every sale still to review from the last 30 days (owner, 14 Dec 2026).
+  if (req.nextUrl.searchParams.get("pending")) {
+    return NextResponse.json({
+      pending: true,
+      products: DELIVERY_PRODUCTS.map((code) => ({ code, label: productLabel(code) })),
+      sales: await pendingSales(30),
+    });
+  }
   const day = String(req.nextUrl.searchParams.get("day") || yesterdayEat());
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return NextResponse.json({ error: "Bad day." }, { status: 400 });
   const sales = await salesOfDay(day);
@@ -54,6 +62,7 @@ export async function POST(req: NextRequest) {
       if (!isFinite(v) || v < 0) return NextResponse.json({ error: `${key}: ቁጥር ይፃፉ · not a number` }, { status: 400 });
       d[key === "cash" ? SALES_KEYS.invoiceCash : SALES_KEYS.invoiceCredit] = v;
     }
+    if (typeof e.receiptNo === "string" && e.receiptNo.trim()) d[SALES_KEYS.deliveryNo] = e.receiptNo.trim();
     if (typeof e.tin === "string") {
       const t = normaliseTin(e.tin.trim() || "-");
       if (!t.ok) return NextResponse.json({ error: t.error }, { status: 400 });
@@ -66,7 +75,11 @@ export async function POST(req: NextRequest) {
       if (!isFinite(v) || v < 0) return NextResponse.json({ error: `${productLabel(code)}: ቁጥር ይፃፉ · not a number` }, { status: 400 });
       d[salesProductKey(code)] = v;
     }
-    await saveEditedSale(id, d, user.fullName);
+    try {
+      await saveEditedSale(id, d, user.fullName);
+    } catch (err) {
+      return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+    }
     await logActivity({ chatId: "web", actor: user.fullName, userId: user.id, positions: user.positions, audience: "internal", action: "sales_review", detail: `edited ${id}` });
     return NextResponse.json({ ok: true, sale: await saleById(id) });
   }

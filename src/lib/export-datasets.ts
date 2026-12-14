@@ -187,8 +187,17 @@ function payment(s: Row): string {
 const grossCash = (s: Row) => Number(s.gross_cash ?? s.invoice_cash) || 0;
 const grossCredit = (s: Row) => Number(s.gross_credit ?? s.invoice_credit) || 0;
 
+/** When a row was filed, "YYYY-MM-DD HH:mm" in EAT. */
+const stamp = (v: unknown): string => {
+  if (!v) return "";
+  const t = v instanceof Date ? v.getTime() : new Date(String(v)).getTime();
+  return isNaN(t) ? "" : new Date(t + 3 * 3_600_000).toISOString().slice(0, 16).replace("T", " ");
+};
+
+// The sale's own day first, and when it was filed beside it — two different
+// dates (owner, 14 Dec 2026). Rows come in sale-date order.
 const SALES_COLUMNS: ExportColumn[] = [
-  day("Date", (s) => s.date),
+  day("Sale date", (s) => s.date),
   text("Receipt No", (s) => s.delivery_no),
   text("Customer", (s) => s.customer),
   text("TIN", (s) => s.tin),
@@ -201,6 +210,7 @@ const SALES_COLUMNS: ExportColumn[] = [
   ...productColumns((s) => s.products),
   text("Review", (s) => (s.review_status === "approved" ? "Approved" : s.review_status === "edited" ? "Edited" : "")),
   text("Filed by", (s) => s.reported_by),
+  text("Submitted", (s) => stamp(s.created_at)),
 ];
 
 /** Minutes → hours, one decimal. */

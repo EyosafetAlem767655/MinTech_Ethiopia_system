@@ -104,6 +104,10 @@ import { SALES_KEYS, parseSalesPaste, salesEditBlock, salesMissing, salesProduct
 import {
   SALES_MANAGER_CAP,
   approveSale,
+  pendingList,
+  pendingSales,
+  recentSalesBy,
+  recentSalesNote,
   cardKeyboard,
   dayList,
   invoiceToDraft,
@@ -410,6 +414,13 @@ async function handleSalesManagerCallback(data: string, callbackId: string, chat
   }
 
   const [, action, arg] = data.split(":");
+  // Every sale still to review in the last 30 days (owner, 14 Dec 2026).
+  if (action === "p") {
+    await answerCallbackQuery(callbackId, "");
+    const list = pendingList(await pendingSales(30));
+    await sendMessage(chatId, list.text, { reply_markup: list.reply_markup });
+    return;
+  }
   if (action === "d" && /^\d{4}-\d{2}-\d{2}$/.test(arg || "")) {
     await answerCallbackQuery(callbackId, "");
     const list = dayList(arg, await salesOfDay(arg));
@@ -439,7 +450,7 @@ async function handleSalesManagerCallback(data: string, callbackId: string, chat
     }
     await answerCallbackQuery(callbackId, "✅ Approved");
     await logActivity({ chatId, actor: user.fullName, userId: String(user._id), positions: user.positions, audience: "internal", action: "sales_review", detail: `approved ${sale.id}` }).catch(() => {});
-    const list = dayList(sale.day, await salesOfDay(sale.day));
+    const list = pendingList(await pendingSales(30));
     await sendMessage(chatId, `✅ Approved: <b>${escapeHtml(sale.customer)}</b>\n\n${list.text}`, { reply_markup: list.reply_markup });
     return;
   }
@@ -1557,6 +1568,12 @@ async function startAssetFlow(
   await sendMessage(chatId, `<b>${cap.button}</b>\n\n${cap.question}`, {
     reply_markup: CHANGE_CANCEL_KEYBOARD,
   });
+  // A sales reporter first sees their own latest sales, by SALE date, so they
+  // know which day they filed up to (owner, 14 Dec 2026).
+  if (kind === "sales_invoice" && session.auth?.fullName) {
+    const recent = await recentSalesBy(String(session.auth.fullName), 8).catch(() => []);
+    await sendMessage(chatId, recentSalesNote(recent)).catch(() => {});
+  }
   await askAssetStep(chatId, state);
   return true;
 }
@@ -2809,7 +2826,15 @@ export async function POST(req: NextRequest) {
         }
       }
       Object.assign(draft, parsed.values);
-      await saveEditedSale(sale.id, draft, editor.fullName);
+      try {
+        await saveEditedSale(sale.id, draft, editor.fullName);
+      } catch (e) {
+        // A receipt number another sale already has, or none at all: say so and keep the edit open.
+        await sendMessage(chatId, `${escapeHtml(e instanceof Error ? e.message : String(e))}\n\n<i>Correct the block and send it again, or press ❌ ሰርዝ.</i>`, {
+          reply_markup: CHANGE_CANCEL_KEYBOARD,
+        });
+        return NextResponse.json({ ok: true });
+      }
       session.state = "idle";
       session.draft = undefined;
       await persist(session);
@@ -2875,8 +2900,7 @@ export async function POST(req: NextRequest) {
       });
 
       if (cap.captureMode === "manager") {
-        const day = yesterdayEat();
-        const list = dayList(day, await salesOfDay(day));
+        const list = pendingList(await pendingSales(30));
         await sendMessage(chatId, list.text, { reply_markup: list.reply_markup });
         return NextResponse.json({ ok: true });
       }

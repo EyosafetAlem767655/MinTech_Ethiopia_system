@@ -112,3 +112,9 @@ export function focusNextOnEnter(e: import("react").KeyboardEvent<HTMLInputEleme
     next.select?.();
   } else e.currentTarget.blur();
 }
+
+/** "20 Nov 2026" from "2026-11-20". */
+export function fmtDay(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  return isNaN(d.getTime()) ? day : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}

@@ -9,7 +9,9 @@ import {
   salesProductKey,
   salesQty,
   salesTin,
+  normaliseReceiptNo,
 } from "@/lib/sales-invoice";
+import { duplicateReceiptMessage, saleWithReceipt } from "@/lib/sales-receipt";
 import { linkCustomerTin } from "@/lib/sales-tin";
 import { salesWht } from "@/lib/sales-wht";
 
@@ -40,6 +42,10 @@ export interface ReviewSale {
   reportedBy: string;
   reviewStatus: "approved" | "edited" | null;
   reviewedBy: string | null;
+  /** The receipt / invoice number (delivery_no). */
+  receiptNo: string | null;
+  /** When it was filed — not the sale's own day. */
+  submittedAt: string | null;
 }
 
 const n = (v: unknown) => Number(v) || 0;
@@ -75,7 +81,73 @@ function fromRow(r: Record<string, unknown>): ReviewSale {
     reportedBy: String(r.reported_by || ""),
     reviewStatus: r.review_status === "approved" || r.review_status === "edited" ? r.review_status : null,
     reviewedBy: (r.reviewed_by as string) || null,
+    receiptNo: (r.delivery_no as string) || null,
+    submittedAt: r.created_at ? String(r.created_at) : null,
   };
+}
+
+/**
+ * Every sale not yet reviewed whose SALE date is in the last `days` days (EAT),
+ * newest sale first — what the manager works through (owner, 14 Dec 2026).
+ */
+export async function pendingSales(days = 30): Promise<ReviewSale[]> {
+  const rows = await sql<{ r: Record<string, unknown> }[]>`
+    select to_jsonb(i) as r from sales_invoices i
+     where (i.date at time zone 'Africa/Addis_Ababa')::date
+             >= (now() at time zone 'Africa/Addis_Ababa')::date - ${days}::int
+       and coalesce(to_jsonb(i) ->> 'review_status', '') = ''
+     order by i.date desc, i.created_at desc
+     limit 500
+  `;
+  return rows.map((x) => fromRow(x.r));
+}
+
+/** A reporter's own latest sales, by SALE date — so they can see where they left off. */
+export async function recentSalesBy(name: string, limit = 8): Promise<ReviewSale[]> {
+  const rows = await sql<{ r: Record<string, unknown> }[]>`
+    select to_jsonb(i) as r from sales_invoices i
+     where lower(trim(i.reported_by)) = lower(trim(${name}))
+     order by i.date desc, i.created_at desc
+     limit ${limit}
+  `.catch(() => []);
+  return rows.map((x) => fromRow(x.r));
+}
+
+/** "20 Nov 2026" from "2026-11-20". */
+export function dayText(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  return isNaN(d.getTime()) ? day : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+/** The Telegram note sent when a sales report starts: the reporter's last sales, by sale date. */
+export function recentSalesNote(list: ReviewSale[]): string {
+  if (list.length === 0) return "🧾 <b>እስካሁን የተመዘገበ ሽያጭ የለም።</b> · No sales filed yet.";
+  const lines = list.map(
+    (s) => `• ${dayText(s.day)} · ${esc(s.receiptNo ? `№ ${s.receiptNo}` : "№ —")} · ${esc(s.customer || "—")} · ${money(s.cash + s.credit)}`
+  );
+  return (
+    `🧾 <b>የመጨረሻው የሽያጭ ቀን: ${dayText(list[0].day)}</b> · Last sale date\n` +
+    `<i>ያስገቧቸው የቅርብ ሽያጮች (በሽያጭ ቀን)፦</i>\n${lines.join("\n")}`
+  );
+}
+
+/** The manager's list: every sale still to review in the last 30 days, one button each. */
+export function pendingList(sales: ReviewSale[]): { text: string; reply_markup: unknown } {
+  const shown = sales.slice(0, 40);
+  const text =
+    sales.length === 0
+      ? "📋 <b>Sales data manager</b>\n\n✅ Every sale of the last 30 days is reviewed."
+      : `📋 <b>Sales data manager</b> · last 30 days\n\n⏳ <b>${sales.length}</b> sale${sales.length === 1 ? "" : "s"} to review, newest sale date first.` +
+        (sales.length > shown.length ? `\n<i>The first ${shown.length} are listed; approve them to see the rest.</i>` : "") +
+        "\nTap a sale to approve or edit it.";
+  const rows: { text: string; callback_data: string }[][] = shown.map((s) => [
+    {
+      text: `⏳ ${s.day.slice(5)} · ${s.customer || "—"}${s.receiptNo ? ` · №${s.receiptNo}` : ""} · ${money(s.cash + s.credit)}`.slice(0, 60),
+      callback_data: `sm:v:${s.id}`,
+    },
+  ]);
+  rows.push([{ text: "📅 By day", callback_data: `sm:d:${yesterdayEat()}` }]);
+  return { text, reply_markup: { inline_keyboard: rows } };
 }
 
 /** One day's sales, in the order they were filed. `to_jsonb` reads whichever columns exist. */
@@ -105,6 +177,7 @@ export function invoiceToDraft(s: ReviewSale): Record<string, string | number> {
     [SALES_KEYS.invoiceCash]: s.cash,
     [SALES_KEYS.invoiceCredit]: s.credit,
     [SALES_KEYS.tin]: s.tin || "none",
+    ...(s.receiptNo ? { [SALES_KEYS.deliveryNo]: s.receiptNo } : {}),
   };
   for (const code of DELIVERY_PRODUCTS) d[salesProductKey(code)] = n(s.products[code]);
 
@@ -133,7 +206,10 @@ export function reviewCard(s: ReviewSale): string {
         ? `✏️ Edited by ${esc(s.reviewedBy || "—")}`
         : "⏳ Not reviewed yet";
   return (
-    `🧾 <b>${esc(s.customer || "—")}</b> · ${s.day}\n` +
+    `🧾 <b>${esc(s.customer || "—")}</b>\n` +
+    `📅 Sale date: <b>${s.day}</b>` +
+    (s.submittedAt ? ` · submitted ${new Date(new Date(s.submittedAt).getTime() + 3 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}` : "") +
+    `\n🧾 Receipt No: <b>${esc(s.receiptNo || "—")}</b>\n` +
     `🆔 TIN: ${esc(s.tin || "—")}\n` +
     `💵 Cash: <b>${money(s.cash)}</b> · 🧾 Credit: <b>${money(s.credit)}</b>\n` +
     `🏦 Bank: ${esc(s.banks.length ? s.banks.map((b) => `${b.bank} ${money(b.amount)}`).join(" + ") : s.bank || "—")}\n` +
@@ -149,7 +225,10 @@ export function cardKeyboard(s: ReviewSale) {
         { text: "✅ Approve", callback_data: `sm:ok:${s.id}` },
         { text: "✏️ Edit", callback_data: `sm:ed:${s.id}` },
       ],
-      [{ text: "◀ Back to the list", callback_data: `sm:d:${s.day}` }],
+      [
+        { text: "⏳ To review", callback_data: "sm:p" },
+        { text: "◀ This day", callback_data: `sm:d:${s.day}` },
+      ],
     ],
   };
 }
@@ -168,7 +247,10 @@ export function dayList(day: string, sales: ReviewSale[]): { text: string; reply
       callback_data: `sm:v:${s.id}`,
     },
   ]);
-  rows.push([{ text: "◀ Previous day", callback_data: `sm:d:${dayBefore(day)}` }]);
+  rows.push([
+    { text: "◀ Previous day", callback_data: `sm:d:${dayBefore(day)}` },
+    { text: "⏳ To review", callback_data: "sm:p" },
+  ]);
   return { text, reply_markup: { inline_keyboard: rows } };
 }
 
@@ -200,6 +282,16 @@ export async function saveEditedSale(id: string, d: Record<string, string | numb
     banks: salesBanks(d),
     tin: salesTin(d),
   };
+  // The receipt number, if the correction carries one: required once given, and
+  // not one another sale already has.
+  let receiptNo: string | null | undefined;
+  if (d[SALES_KEYS.deliveryNo] !== undefined && String(d[SALES_KEYS.deliveryNo]).trim() !== "") {
+    const r = normaliseReceiptNo(String(d[SALES_KEYS.deliveryNo]));
+    if (!r.ok) throw new Error(r.error);
+    const clash = await saleWithReceipt(r.value, id);
+    if (clash) throw new Error(duplicateReceiptMessage(r.value, clash));
+    receiptNo = r.value;
+  }
   // What is typed is the invoice; the WHT is worked out again from it (0049),
   // unless the reporter said the customer did not withhold (0050).
   const [prior] = await sql<{ withheld: string | null }[]>`
@@ -212,6 +304,7 @@ export async function saveEditedSale(id: string, d: Record<string, string | numb
       gross_cash = ${w.grossCash}, gross_credit = ${w.grossCredit}, wht_amount = ${w.wht},
       qty = ${values.qty}, products = ${sql.json(products)}, bank = ${values.bank},
       banks = ${sql.json(values.banks)}, tin = ${values.tin},
+      ${receiptNo !== undefined ? sql`delivery_no = ${receiptNo},` : sql``}
       review_status = 'edited', reviewed_by = ${who}, reviewed_at = now(), updated_at = now()
      where id = ${id}::uuid
   `.then(() => true).catch((e) => {
@@ -228,6 +321,7 @@ export async function saveEditedSale(id: string, d: Record<string, string | numb
       customer = ${values.customer}, invoice_cash = ${values.cash}, invoice_credit = ${values.credit},
       qty = ${values.qty}, products = ${sql.json(products)}, bank = ${values.bank},
       banks = ${sql.json(values.banks)}, tin = ${values.tin},
+      ${receiptNo !== undefined ? sql`delivery_no = ${receiptNo},` : sql``}
       review_status = 'edited', reviewed_by = ${who}, reviewed_at = now(), updated_at = now()
      where id = ${id}::uuid
   `.catch(async (e) => {

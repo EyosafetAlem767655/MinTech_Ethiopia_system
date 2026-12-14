@@ -25,6 +25,16 @@ import { setHoursCells } from "@/lib/downtime-sheet";
 import { logActivity } from "@/lib/bot-auth";
 import { logError } from "@/lib/errors";
 import { saveFailureMessage } from "@/lib/save-failure";
+import { recentSalesBy } from "@/lib/sales-review";
+import { SALES_KEYS, normaliseReceiptNo } from "@/lib/sales-invoice";
+import { duplicateReceiptMessage, saleWithReceipt } from "@/lib/sales-receipt";
+
+/** A sales reporter's latest sales, by sale date, for the card above the form. */
+async function recentFor(user: SubmitorUser, kind: AssetFlowKind) {
+  if (kind !== "sales_invoice") return undefined;
+  const list = await recentSalesBy(user.fullName, 8).catch(() => []);
+  return list.map((s) => ({ day: s.day, receiptNo: s.receiptNo, customer: s.customer, total: s.cash + s.credit, submittedAt: s.submittedAt }));
+}
 
 export const dynamic = "force-dynamic";
 // The AI steps (voucher matching, the downtime sheet, the tool photo) can take a while.
@@ -121,7 +131,7 @@ export async function POST(req: NextRequest) {
     const seed = await seedFlowDraft(kind);
     if (!seed.ok) return json({ refused: seed.message });
     const input: WebFlowInput = { kind, answers: {}, tables: {}, lines: [], photos: {} };
-    return respondDescribed(user, input, { seed: seed.draft });
+    return respondDescribed(user, input, { seed: seed.draft }, { recent: await recentFor(user, kind) });
   }
 
   if (action === "discard") {
@@ -152,7 +162,10 @@ export async function POST(req: NextRequest) {
   const server = stored.server;
 
   if (action === "resume") {
-    return respondDescribed(user, stored.input, server, { lines: labelledLines(cleanLines(stored.input.lines)) });
+    return respondDescribed(user, stored.input, server, {
+      lines: labelledLines(cleanLines(stored.input.lines)),
+      recent: await recentFor(user, kind),
+    });
   }
 
   const input = sanitizeInput(body?.input, kind);
@@ -163,6 +176,16 @@ export async function POST(req: NextRequest) {
     input.photos = await ownPhotos(user, input.photos);
     const described = describeFlow(input, server);
     await saveDraft(user.id, kind, { input, server } as unknown as Record<string, unknown>);
+    // A receipt number another sale already has: said on the field, before Submit.
+    if (kind === "sales_invoice" && !described.errors[SALES_KEYS.deliveryNo]) {
+      const r = normaliseReceiptNo(String(input.answers[SALES_KEYS.deliveryNo] || ""));
+      const clash = r.ok ? await saleWithReceipt(r.value).catch(() => null) : null;
+      if (r.ok && clash) {
+        const msg = duplicateReceiptMessage(r.value, clash);
+        described.errors[SALES_KEYS.deliveryNo] = msg;
+        for (const f of described.fields) if (f.id === SALES_KEYS.deliveryNo) f.error = msg;
+      }
+    }
     if (described.missing.length > 0 || Object.keys(described.errors).length > 0) {
       return json({ fields: described.fields, missing: described.missing, errors: described.errors, input });
     }
@@ -243,6 +266,8 @@ export async function POST(req: NextRequest) {
       saved = await saveAssetReport(state, user.fullName, { source: "app" });
     } catch (e) {
       await sql`delete from submitor_saves where submission_id = ${submissionId}`.catch(() => {});
+      // A receipt number already on file is the reporter's to fix, not a system error.
+      if (/already filed/.test(errorText(e))) return json({ error: errorText(e) }, 409);
       await logError({
         source: "data-submitor",
         kind: "submission_save_failed",

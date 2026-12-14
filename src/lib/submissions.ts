@@ -264,7 +264,7 @@ export const SUBMISSIONS: Record<SubmissionCollection, SubmissionSpec> = {
       NUM("invoice_cash", "Invoice in cash"),
       NUM("invoice_credit", "Invoice in credit"),
       NUM("qty", "Total quantity"),
-      TEXT("delivery_no", "Deli"),
+      TEXT("delivery_no", "Receipt No"),
       TEXT("reported_by", "By"),
     ],
     editableKeys: ["customer", "invoice_cash", "invoice_credit", "delivery_no"],
